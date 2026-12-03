@@ -112,14 +112,13 @@ extension AppController {
         let alert = NSAlert()
         switch result {
         case .success("needs-approval"):
-            alert.messageText = "Approve “macrdp Camera”"
+            alert.messageText = "请批准“macrdp 摄像头”扩展"
             alert.informativeText =
-                "macOS blocked the camera extension pending your approval. Open System "
-                + "Settings → Privacy & Security, scroll to the message about system software "
-                + "from your developer identity, and click Allow. Then reconnect a client with a "
-                + "redirected webcam."
-            alert.addButton(withTitle: "Open Privacy & Security")
-            alert.addButton(withTitle: "Later")
+                "macOS 已拦截摄像头系统扩展并等待你的批准。请打开“系统设置 → 隐私与安全性”，"
+                + "向下滚动找到关于来自开发者身份的系统软件提示，点击“允许”，"
+                + "然后重新连接启用摄像头重定向的客户端。"
+            alert.addButton(withTitle: "打开隐私与安全性")
+            alert.addButton(withTitle: "稍后")
             if alert.runModal() == .alertFirstButtonReturn {
                 if let url = URL(
                     string: "x-apple.systempreferences:com.apple.preference.security?Privacy")
@@ -128,19 +127,19 @@ extension AppController {
                 }
             }
         case .success("reboot-required"):
-            alert.messageText = "Restart to finish"
+            alert.messageText = "需要重启以完成安装"
             alert.informativeText =
-                "The macrdp Camera extension will finish installing after you restart the Mac."
+                "重启 Mac 后，macrdp 摄像头扩展将完成安装。"
             alert.runModal()
         case .success:
-            alert.messageText = "macrdp Camera enabled"
+            alert.messageText = "已启用 macrdp 摄像头"
             alert.informativeText =
-                "“macrdp Camera” is now available in Photo Booth / Zoom / FaceTime. It shows a "
-                + "test pattern until a client redirects a webcam."
+                "现在可在 Photo Booth / Zoom / FaceTime 中选择“macrdp Camera”。"
+                + "在客户端重定向摄像头之前，它会显示测试画面。"
             alert.runModal()
         case .failure(let error):
             alert.alertStyle = .warning
-            alert.messageText = "Couldn’t enable macrdp Camera"
+            alert.messageText = "无法启用 macrdp 摄像头"
             alert.informativeText = error.localizedDescription
             alert.runModal()
         }

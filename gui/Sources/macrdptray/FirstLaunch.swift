@@ -36,17 +36,15 @@ extension AppController {
 
         let a = NSAlert()
         a.alertStyle = .informational
-        a.messageText = "macrdp Controller runs in the menu bar"
+        a.messageText = "macrdp 控制器在菜单栏中运行"
         a.informativeText = """
-            Look for the display icon (a small monitor) near the clock. Click it and \
-            choose “Start (first run sets up)” to install and start the RDP server.
+            请在时钟附近找到显示器小图标。点击图标并选择“启动（首次运行将自动配置）”即可安装并启动 RDP 服务。
 
-            If you can't see the icon, your menu bar may be full: on a MacBook with \
-            a notch, icons can hide behind it.
+            如果看不到图标，可能是菜单栏已满：在带刘海屏的 MacBook 上，图标可能会被刘海遮挡。
             """
-        a.addButton(withTitle: "Start Now")
-        a.addButton(withTitle: "Show Menu")
-        a.addButton(withTitle: "Close")
+        a.addButton(withTitle: "立即启动")
+        a.addButton(withTitle: "显示菜单")
+        a.addButton(withTitle: "关闭")
         NSApp.activate(ignoringOtherApps: true)
         switch a.runModal() {
         case .alertFirstButtonReturn:

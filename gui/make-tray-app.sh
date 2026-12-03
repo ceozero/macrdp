@@ -3,14 +3,34 @@
 # executable, wrap it in macrdpController.app (LSUIElement, signed), install it.
 #
 # Env overrides:
-#   APP_DIR=/Applications              # install location (default /Applications)
-#   CODESIGN_IDENTITY="-"             # "-" = ad-hoc; or a Developer ID name
+#   APP_DIR=/Applications                # install location (default /Applications)
+#   CODESIGN_IDENTITY="-"                # "-" = ad-hoc; or a Developer ID name
+#   TARGET_ARCH=arm64|x86_64|universal   # target arch (default: host uname -m)
+#   SKIP_BUILD=1                         # reuse an existing swift release binary
+#   SKIP_INSTALL=1                       # stage target/macrdpController.app only
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 GUI_DIR="$REPO_ROOT/gui"
 APP_DIR="${APP_DIR:-/Applications}"
 IDENTITY="${CODESIGN_IDENTITY:--}"
+TARGET_ARCH="${TARGET_ARCH:-$(uname -m)}"
+case "$TARGET_ARCH" in
+    arm64|aarch64)
+        TARGET_ARCH="arm64"
+        SWIFT_ARCH_FLAGS=(--arch arm64)
+        ;;
+    x86_64)
+        SWIFT_ARCH_FLAGS=(--arch x86_64)
+        ;;
+    universal)
+        SWIFT_ARCH_FLAGS=(--arch arm64 --arch x86_64)
+        ;;
+    *)
+        echo "unsupported TARGET_ARCH: $TARGET_ARCH (use arm64, x86_64, or universal)" >&2
+        exit 1
+        ;;
+esac
 APP_NAME="macrdpController.app"
 # MUST match the BUNDLE_PREFIX used by packaging/{make-app,install-launchagent}.sh.
 # The controller derives the server's LaunchAgent label by stripping ".controller"
@@ -21,11 +41,16 @@ CONTROLLER_ID="$BUNDLE_PREFIX.macrdp.controller"
 VERSION="$(grep -m1 '^version' "$REPO_ROOT/Cargo.toml" | cut -d'"' -f2)"
 [ -n "$VERSION" ] || { echo "could not read version from Cargo.toml" >&2; exit 1; }
 
-echo "==> macrdpController v$VERSION  (id: $CONTROLLER_ID, identity: $IDENTITY, install: $APP_DIR)"
+INSTALL_DESC="$APP_DIR"
+[ "${SKIP_INSTALL:-0}" = "1" ] && INSTALL_DESC="none (staged only)"
+echo "==> macrdpController v$VERSION  (arch: $TARGET_ARCH, id: $CONTROLLER_ID, identity: $IDENTITY, install: $INSTALL_DESC)"
 
-echo "==> swift build -c release"
-( cd "$GUI_DIR" && swift build -c release )
-BIN="$GUI_DIR/.build/release/macrdptray"
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+    echo "==> swift build -c release ${SWIFT_ARCH_FLAGS[*]} --product macrdptray"
+    ( cd "$GUI_DIR" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --product macrdptray )
+fi
+SWIFT_BIN_DIR="$(cd "$GUI_DIR" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --show-bin-path)"
+BIN="${TRAY_BIN:-$SWIFT_BIN_DIR/macrdptray}"
 [ -x "$BIN" ] || { echo "build produced no binary at $BIN" >&2; exit 1; }
 
 STAGE="$REPO_ROOT/target/$APP_NAME"   # target/ is gitignored
@@ -38,8 +63,8 @@ cat > "$STAGE/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>macrdp Controller</string>
-    <key>CFBundleDisplayName</key><string>macrdp Controller</string>
+    <key>CFBundleName</key><string>macrdp 控制器</string>
+    <key>CFBundleDisplayName</key><string>macrdp 控制器</string>
     <key>CFBundleIdentifier</key><string>$CONTROLLER_ID</string>
     <key>CFBundleExecutable</key><string>macrdptray</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -117,6 +142,12 @@ codesign --verify --strict "$STAGE"
 if [ "${NOTARIZE:-0}" = "1" ]; then
     [ "$IDENTITY" != "-" ] || { echo "NOTARIZE=1 needs a real CODESIGN_IDENTITY (not ad-hoc)" >&2; exit 1; }
     "$REPO_ROOT/packaging/notarize.sh" "$STAGE"
+fi
+
+if [ "${SKIP_INSTALL:-0}" = "1" ]; then
+    echo
+    echo "Done (staged only): $STAGE"
+    exit 0
 fi
 
 echo "==> installing to $APP_DIR/$APP_NAME"
