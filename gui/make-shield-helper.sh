@@ -18,12 +18,19 @@ set -euo pipefail
 
 GUI_DIR="$(cd "$(dirname "$0")" && pwd)"
 IDENTITY="${CODESIGN_IDENTITY:--}"
+TARGET_ARCH="${TARGET_ARCH:-$(uname -m)}"
+case "$TARGET_ARCH" in
+    arm64|aarch64) SWIFT_ARCH_FLAGS=(--arch arm64) ;;
+    x86_64)        SWIFT_ARCH_FLAGS=(--arch x86_64) ;;
+    universal)     SWIFT_ARCH_FLAGS=(--arch arm64 --arch x86_64) ;;
+    *) echo "unsupported TARGET_ARCH: $TARGET_ARCH" >&2; exit 1 ;;
+esac
 # Ad-hoc ("-") can't use a secure timestamp; a real Developer ID must (notarization).
 if [ "$IDENTITY" = "-" ]; then TS="--timestamp=none"; else TS="--timestamp"; fi
 
-echo "==> swift build -c release --product macrdpshield (identity: $IDENTITY)"
-( cd "$GUI_DIR" && swift build -c release --product macrdpshield )
-BIN="$GUI_DIR/.build/release/macrdpshield"
+echo "==> swift build -c release ${SWIFT_ARCH_FLAGS[*]} --product macrdpshield (identity: $IDENTITY)"
+( cd "$GUI_DIR" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --product macrdpshield )
+BIN="$(cd "$GUI_DIR" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --show-bin-path)/macrdpshield"
 [ -x "$BIN" ] || { echo "build produced no binary at $BIN" >&2; exit 1; }
 
 echo "==> codesign (hardened runtime, ts: $TS)"

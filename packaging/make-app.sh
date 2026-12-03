@@ -10,12 +10,39 @@
 # Env overrides:
 #   APP_DIR=/Applications                 # where to install (default /Applications)
 #   CODESIGN_IDENTITY="-"                 # "-" = ad-hoc; or a Developer ID name
+#   TARGET_ARCH=arm64|x86_64|universal    # target arch (default: host uname -m)
+#   MACOSX_DEPLOYMENT_TARGET=13.0         # minimum macOS version (default: 13.0)
 #   SKIP_BUILD=1                          # reuse an existing release binary
+#   SKIP_INSTALL=1                        # stage target/macrdp.app only
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PKG_DIR="$REPO_ROOT/packaging"
 APP_DIR="${APP_DIR:-/Applications}"
+TARGET_ARCH="${TARGET_ARCH:-$(uname -m)}"
+export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-13.0}"
+case "$TARGET_ARCH" in
+    arm64|aarch64)
+        TARGET_ARCH="arm64"
+        RUST_TARGETS=("aarch64-apple-darwin")
+        SWIFT_ARCH_FLAGS=(--arch arm64)
+        AUDIO_ARCHS="arm64"
+        ;;
+    x86_64)
+        RUST_TARGETS=("x86_64-apple-darwin")
+        SWIFT_ARCH_FLAGS=(--arch x86_64)
+        AUDIO_ARCHS="x86_64"
+        ;;
+    universal)
+        RUST_TARGETS=("aarch64-apple-darwin" "x86_64-apple-darwin")
+        SWIFT_ARCH_FLAGS=(--arch arm64 --arch x86_64)
+        AUDIO_ARCHS="arm64 x86_64"
+        ;;
+    *)
+        echo "unsupported TARGET_ARCH: $TARGET_ARCH (use arm64, x86_64, or universal)" >&2
+        exit 1
+        ;;
+esac
 # Signing identity. Ad-hoc ("-") keys TCC to the binary's cdhash, so the
 # Screen Recording / Accessibility grants die on EVERY rebuild — the "grants
 # survive rebuilds" promise needs a stable certificate identity. When no
@@ -39,14 +66,41 @@ BUNDLE_ID="$BUNDLE_PREFIX.macrdp"
 VERSION="$(grep -m1 '^version' "$REPO_ROOT/Cargo.toml" | cut -d'"' -f2)"
 [ -n "$VERSION" ] || { echo "could not read version from Cargo.toml" >&2; exit 1; }
 
-echo "==> macrdp.app v$VERSION  (id: $BUNDLE_ID, identity: $IDENTITY, install: $APP_DIR)"
+INSTALL_DESC="$APP_DIR"
+[ "${SKIP_INSTALL:-0}" = "1" ] && INSTALL_DESC="none (staged only)"
+echo "==> macrdp.app v$VERSION  (arch: $TARGET_ARCH, minOS: $MACOSX_DEPLOYMENT_TARGET, id: $BUNDLE_ID, identity: $IDENTITY, install: $INSTALL_DESC)"
 
-# 1. Build the release binary (native target).
-if [ "${SKIP_BUILD:-0}" != "1" ]; then
-    echo "==> cargo build --release"
-    ( cd "$REPO_ROOT" && cargo build --release )
+# Ensure C++ stdlib headers are found by cmake/clang (e.g. boring-sys on CLT 17).
+if [ -z "${SDKROOT:-}" ]; then
+    SDKROOT="$(xcrun --show-sdk-path 2>/dev/null || true)"
+    [ -n "$SDKROOT" ] && export SDKROOT
 fi
-BIN="$REPO_ROOT/target/release/macrdp"
+if [ -n "${SDKROOT:-}" ] && [ -d "$SDKROOT/usr/include/c++/v1" ]; then
+    export CPLUS_INCLUDE_PATH="$SDKROOT/usr/include/c++/v1${CPLUS_INCLUDE_PATH:+:$CPLUS_INCLUDE_PATH}"
+    export CXXFLAGS="-isystem $SDKROOT/usr/include/c++/v1 ${CXXFLAGS:-}"
+fi
+
+# 1. Build the release binary (single target or lipo universal).
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+    for t in "${RUST_TARGETS[@]}"; do
+        echo "==> cargo build --release --target $t"
+        ( cd "$REPO_ROOT" && cargo build --release --target "$t" )
+    done
+fi
+if [ -n "${BIN_PATH:-}" ]; then
+    BIN="$BIN_PATH"
+elif [ "$TARGET_ARCH" = "universal" ]; then
+    BIN="$REPO_ROOT/target/universal-release/macrdp"
+    mkdir -p "$(dirname "$BIN")"
+    lipo -create \
+        "$REPO_ROOT/target/aarch64-apple-darwin/release/macrdp" \
+        "$REPO_ROOT/target/x86_64-apple-darwin/release/macrdp" \
+        -output "$BIN"
+elif [ -x "$REPO_ROOT/target/${RUST_TARGETS[0]}/release/macrdp" ]; then
+    BIN="$REPO_ROOT/target/${RUST_TARGETS[0]}/release/macrdp"
+else
+    BIN="$REPO_ROOT/target/release/macrdp"
+fi
 [ -x "$BIN" ] || { echo "missing release binary at $BIN (unset SKIP_BUILD?)" >&2; exit 1; }
 
 # 2. Assemble the bundle in a staging dir under target/ (already gitignored;
@@ -108,10 +162,25 @@ fi
 #     /usr/local/libexec/SmartCardServices/drivers. Built from the standalone
 #     ifd-handler crate (not part of the macrdp cargo package).
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-    echo "==> cargo build --release (ifd-handler cdylib)"
-    ( cd "$REPO_ROOT" && cargo build --release --manifest-path ifd-handler/Cargo.toml )
+    for t in "${RUST_TARGETS[@]}"; do
+        echo "==> cargo build --release --target $t (ifd-handler cdylib)"
+        ( cd "$REPO_ROOT" && cargo build --release --manifest-path ifd-handler/Cargo.toml --target "$t" )
+    done
 fi
-IFD_DYLIB="$REPO_ROOT/ifd-handler/target/release/libifd_macrdp.dylib"
+if [ -n "${IFD_DYLIB:-}" ]; then
+    :
+elif [ "$TARGET_ARCH" = "universal" ]; then
+    IFD_DYLIB="$REPO_ROOT/ifd-handler/target/universal-release/libifd_macrdp.dylib"
+    mkdir -p "$(dirname "$IFD_DYLIB")"
+    lipo -create \
+        "$REPO_ROOT/ifd-handler/target/aarch64-apple-darwin/release/libifd_macrdp.dylib" \
+        "$REPO_ROOT/ifd-handler/target/x86_64-apple-darwin/release/libifd_macrdp.dylib" \
+        -output "$IFD_DYLIB"
+elif [ -f "$REPO_ROOT/ifd-handler/target/${RUST_TARGETS[0]}/release/libifd_macrdp.dylib" ]; then
+    IFD_DYLIB="$REPO_ROOT/ifd-handler/target/${RUST_TARGETS[0]}/release/libifd_macrdp.dylib"
+else
+    IFD_DYLIB="$REPO_ROOT/ifd-handler/target/release/libifd_macrdp.dylib"
+fi
 if [ -f "$IFD_DYLIB" ]; then
     IFD_BUNDLE="$STAGE/Contents/Resources/ifd-macrdp.bundle"
     mkdir -p "$IFD_BUNDLE/Contents/MacOS"
@@ -141,21 +210,25 @@ fi
 #      which copies the driver into /Library/Audio/Plug-Ins/HAL (one admin
 #      prompt) and restarts coreaudiod. The driver is signed with the app's
 #      identity by make-audio-plugin.sh.
-CODESIGN_IDENTITY="$IDENTITY" OUT_DIR="$STAGE/Contents/Resources" \
+CODESIGN_IDENTITY="$IDENTITY" ARCHS="$AUDIO_ARCHS" OUT_DIR="$STAGE/Contents/Resources" \
     "$PKG_DIR/make-audio-plugin.sh" >/dev/null
 cp "$PKG_DIR/install-audio-plugin.sh" "$STAGE/Contents/Resources/install-audio-plugin.sh"
 chmod +x "$STAGE/Contents/Resources/install-audio-plugin.sh"
-echo "==> embedded macrdp-mic.driver (macrdp Microphone) + installer"
+echo "==> embedded macrdp-mic.driver (macrdp Microphone, archs: $AUDIO_ARCHS) + installer"
 
 # 2d. Embed the app-switcher HUD helper (--app-switcher-hud). A small Swift
 #     executable built from gui/; macrdp spawns it from Contents/Resources/macrdphud
 #     (see locate_hud_helper in src/main.rs). Signed before the outer bundle is
 #     sealed so the deep signature stays valid + it passes notarization.
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-    echo "==> swift build -c release (macrdphud)"
-    ( cd "$REPO_ROOT/gui" && swift build -c release --product macrdphud )
+    echo "==> swift build -c release ${SWIFT_ARCH_FLAGS[*]} (macrdphud)"
+    ( cd "$REPO_ROOT/gui" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --product macrdphud )
 fi
-HUD_BIN="$REPO_ROOT/gui/.build/release/macrdphud"
+SWIFT_BIN_DIR="$(cd "$REPO_ROOT/gui" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --show-bin-path)"
+HUD_BIN="${HUD_BIN:-$SWIFT_BIN_DIR/macrdphud}"
+if [ ! -f "$HUD_BIN" ] && [ -f "$REPO_ROOT/gui/.build/release/macrdphud" ]; then
+    HUD_BIN="$REPO_ROOT/gui/.build/release/macrdphud"
+fi
 if [ -f "$HUD_BIN" ]; then
     cp "$HUD_BIN" "$STAGE/Contents/Resources/macrdphud"
     chmod +x "$STAGE/Contents/Resources/macrdphud"
@@ -170,10 +243,13 @@ fi
 #     Contents/Resources/macrdpshield (see locate_shield_helper in src/main.rs),
 #     signed before the outer bundle seal.
 if [ "${SKIP_BUILD:-0}" != "1" ]; then
-    echo "==> swift build -c release (macrdpshield)"
-    ( cd "$REPO_ROOT/gui" && swift build -c release --product macrdpshield )
+    echo "==> swift build -c release ${SWIFT_ARCH_FLAGS[*]} (macrdpshield)"
+    ( cd "$REPO_ROOT/gui" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --product macrdpshield )
 fi
-SHIELD_BIN="$REPO_ROOT/gui/.build/release/macrdpshield"
+SHIELD_BIN="${SHIELD_BIN:-$SWIFT_BIN_DIR/macrdpshield}"
+if [ ! -f "$SHIELD_BIN" ] && [ -f "$REPO_ROOT/gui/.build/release/macrdpshield" ]; then
+    SHIELD_BIN="$REPO_ROOT/gui/.build/release/macrdpshield"
+fi
 if [ -f "$SHIELD_BIN" ]; then
     cp "$SHIELD_BIN" "$STAGE/Contents/Resources/macrdpshield"
     chmod +x "$STAGE/Contents/Resources/macrdpshield"
@@ -206,6 +282,12 @@ if [ "${NOTARIZE:-0}" = "1" ]; then
 fi
 
 # 4. Install to the stable path. cp -R preserves the signature.
+if [ "${SKIP_INSTALL:-0}" = "1" ]; then
+    echo
+    echo "Done (staged only): $STAGE"
+    codesign -dv "$STAGE" 2>&1 | sed 's/^/    /'
+    exit 0
+fi
 echo "==> installing to $APP_DIR/macrdp.app"
 if ! mkdir -p "$APP_DIR" 2>/dev/null || [ ! -w "$APP_DIR" ]; then
     echo "    $APP_DIR is not writable — re-run with sudo, or set APP_DIR=\$HOME/Applications" >&2

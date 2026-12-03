@@ -127,8 +127,17 @@ jobs:
       # code fails here too, matching the macOS clippy gate in release.yml.
       - name: Test (macOS — full code paths)
         env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
           RUSTFLAGS: '-D warnings'
         run: cargo test --locked --target aarch64-apple-darwin
+
+      - name: Cross-check Intel (x86_64-apple-darwin)
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+          RUSTFLAGS: '-D warnings'
+        run: |
+          rustup target add x86_64-apple-darwin
+          cargo check --locked --target x86_64-apple-darwin
 
   # End-to-end integration test for the security AUDIT LOG. A cargo test can't
   # drive CredSSP/NLA (the harness is TLS-only), so this runs a real loopback

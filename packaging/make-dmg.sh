@@ -87,6 +87,7 @@ RW="$WORK/rw.dmg"
 echo "==> hdiutil create (rw)"
 hdiutil create -volname "$VOL_NAME" -srcfolder "$STAGE" -ov -format UDRW "$RW" >/dev/null
 BG="$REPO_ROOT/packaging/dmg-background.png"
+if [ "${SKIP_FINDER_STYLE:-0}" != "1" ] && [ "${CI:-}" != "true" ]; then
 MOUNT="$(hdiutil attach "$RW" -nobrowse -noverify -noautoopen 2>/dev/null | grep -o '/Volumes/.*' | head -1 || true)"
 if [ -n "$MOUNT" ]; then
     echo "==> styling DMG window (best-effort)"
@@ -123,6 +124,7 @@ end tell
 OSA
     sync
     hdiutil detach "$MOUNT" >/dev/null 2>&1 || hdiutil detach "$MOUNT" -force >/dev/null 2>&1 || true
+fi
 fi
 echo "==> hdiutil convert (compressed)"
 hdiutil convert "$RW" -format UDZO -o "$DMG" >/dev/null
