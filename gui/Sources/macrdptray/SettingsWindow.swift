@@ -442,6 +442,18 @@ private struct InputTab: View {
                 Toggle("反转滚轮方向", isOn: model.boolBinding("REVERSE_SCROLL"))
                 Text("当 Mac 开启自然滚动且远程滚轮方向相反时可开启此项。")
                     .font(.caption).foregroundColor(.secondary)
+                Picker("鼠标指针缩放", selection: Binding(
+                    get: { model.cursorScale },
+                    set: { model.setCursorScale($0) })) {
+                    ForEach(SettingsModel.cursorScalePresets, id: \.0) { tag, label in
+                        Text(label).tag(tag)
+                    }
+                    if !SettingsModel.cursorScalePresets.contains(where: { $0.0 == model.cursorScale }) {
+                        Text("\(model.cursorScale)×（自定义）").tag(model.cursorScale)
+                    }
+                }
+                Text("当客户端在自定义分辨率下放大桌面画面却按 1:1 物理像素绘制指针导致指针过小时，可按客户端屏幕缩放倍率调大（如 1.5× 或 2.0×）。")
+                    .font(.caption).foregroundColor(.secondary)
             }
             Section("应用切换") {
                 Toggle("Option+Tab 切换应用", isOn: model.boolBinding("ALT_TAB_SWITCH"))
