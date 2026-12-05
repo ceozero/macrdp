@@ -14,6 +14,37 @@ A native RDP server for macOS, written in Rust on top of [IronRDP]. Connect from
 
 This is the macOS equivalent of `xrdp`. Not a client, not a VNC bridge.
 
+## 中文快速安装与一键更新（本分支说明）
+
+本仓库基于上游 `clintcan/macrdp` 持续同步，并额外提供：
+
+- **单包集成 `macrdp.app`**：将原 `macrdp.app`（服务端）与 `macrdpController.app`（简体中文菜单栏控制器）合并为单个 `/Applications/macrdp.app`（后台服务与菜单栏仍为独立进程，退出菜单栏不影响远程连接；系统权限只需授权给这一个 `macrdp.app`）。
+- **实时权限检测**：菜单栏「系统权限 → 刷新状态」实时检测当前「屏幕录制」与「辅助功能」授权状态，无需重启服务端。
+- **自动构建与一键更新**：每次推送自动构建 `arm64` / `x86_64` DMG 发布到 [Latest Build](https://github.com/ceozero/macrdp/releases/tag/latest)，并内置 [scripts/update-latest.sh](scripts/update-latest.sh)。
+
+### 一键安装 / 更新（推荐，更新后不掉权限）
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ceozero/macrdp/main/scripts/update-latest.sh | bash
+```
+
+脚本会自动完成以下操作：
+1. **首次运行**：检测本机钥匙串是否存在 `macrdp-dev` 代码签名证书；若不存在则自动创建并信任（仅首次需输入一次 macOS 登录密码）。
+2. **下载安装**：自动识别架构（`arm64` / `x86_64`，兼容 Rosetta 纠正）并从 `Latest Build` 下载最新 DMG，覆盖安装 `/Applications/macrdp.app`（如存在旧版 `macrdpController.app` 会自动清理），并执行 `xattr -cr` 清除隔离属性。
+3. **固定证书重签**：使用本机固定的 `macrdp-dev` 证书从内到外重签整个应用，确保后续每次更新都不会触发「屏幕录制 / 辅助功能」权限失效。
+4. **重启服务**：自动重启 `macrdp` 后台服务（LaunchAgent）与菜单栏界面。
+
+> **常用可选参数**（脚本同时保存在 DMG 根目录及 `/Applications/macrdp.app/Contents/Resources/update-latest.sh`）：
+> - 使用本地 DMG 安装并重签：`./scripts/update-latest.sh --dmg /path/to/macrdp.dmg`
+> - 仅更新文件不重启后台服务（适合正在 RDP 会话内操作）：`./scripts/update-latest.sh --no-restart`
+
+### 首次使用步骤
+
+1. 运行上方一键安装命令（或从 [Latest Build](https://github.com/ceozero/macrdp/releases/tag/latest) 手动下载 DMG 拖入 `/Applications`，手动安装如遇拦截需执行 `xattr -cr /Applications/macrdp.app`）。
+2. 打开 `/Applications/macrdp.app`，点击顶部菜单栏的显示器小图标 → 选择 **启动（首次运行将自动配置）**，输入 macOS 登录密码（仅存入本机钥匙串用于本地认证）。
+3. 打开 **系统设置 → 隐私与安全性**，分别为 **`macrdp.app`** 开启 **屏幕录制** 和 **辅助功能** 权限；完成后可在菜单栏「设置 → 系统权限」点击 **刷新状态** 确认已生效。
+4. 如需局域网连接，在设置中开启允许局域网访问，随后使用 Windows 远程桌面（`mstsc`）、Windows App 或 FreeRDP 连接 `<Mac IP>:3390`（请勿直接暴露到公网，建议通过局域网或 VPN 访问）。
+
 ## Status
 
 v0 — daily-driver usable on a trusted LAN and over a VPN (ZeroTier, high-latency and mobile links included). Scope and limits: [Production readiness](#production-readiness).
