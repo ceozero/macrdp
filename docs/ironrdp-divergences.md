@@ -104,14 +104,14 @@ renamed for this (11): `RdpdrDriveServerFactory`, `RdpdrDriveMessage`, `RdpdrDri
 | (4) | Batch priority: CLIPRDR, then EGFX + rest, then RDPDR | `macrdp.rs` `prioritize_batch`, called in `dispatch_server_events` before upstream's deferral loop | — |
 | (11) | Our RDPDR drive + smart card processor | `rdpdr_drive.rs` (`RdpdrDriveChannelFactory`); the `ServerEvent::RdpdrDrive` arm → `macrdp::dispatch_rdpdr_drive` | `with_rdpdr_drive_factory`, `RdpdrHandle` |
 | (12) | Our UDP multitransport (RDPEUDP + DTLS lossy audio + Soft-Sync + watchdog de-migration). The listener answers a SYN with a SYN+ACK no larger than the SYN, drops a peer that sends nothing after its SYN after 5 s, opens flows only on a SYN and keeps at most 256 peers (#308) | `mt/` (`session.rs` holds the server side); hooks in `prepare_pending_connection`, `accept_finalize`, `handle_message_channel_data`, `process_x224`, the `Egfx` arm of `dispatch_server_events`, a tunnel arm in `client_loop_queued` | `set_multitransport_*`, `set_egfx_on_*_handle`, `set_demigrate_request_handle`, `set_migrate_egfx` |
-| (14) | EGFX decline flag (no CapabilitiesConfirm for a no-AVC client) | `gfx.rs` `GfxDvcBridge::with_decline_flag`, `process` | `GfxDvcBridge::with_decline_flag`, called in macrdp's `GfxServerFactory::build_server_with_handle(GfxContext)` |
+| (14) | EGFX decline flag (no CapabilitiesConfirm for a no-AVC client). Upstream since Devolutions/IronRDP#2590 (merged 2026-12-03 as `173761a4`) as `GraphicsPipelineHandler::accept_capabilities`; at the rebase, return `client_supports_avc` from that hook in `h264.rs`, drop the bridge flag, and live-check Android or FreeRDP `/gfx:progressive` | `gfx.rs` `GfxDvcBridge::with_decline_flag`, `process` | `GfxDvcBridge::with_decline_flag`, called in macrdp's `GfxServerFactory::build_server_with_handle(GfxContext)` |
 | (15) | Kernel TCP RTT at accept | `macrdp.rs` `tcp_srtt_ms`, `store_link_rtt`; `TcpConnectionSource::accept` → `IncomingConnection.link_rtt_ms`; stored in `serve_connection` (fresh) and `finalize_negotiated` (preemption winner) | `set_link_rtt_handle` |
 | (16) | Our URBDRC USB processor | `rdpeusb.rs` (`UrbdrcChannelFactory`); the `ServerEvent::Urbdrc` arm → `macrdp::dispatch_urbdrc` | `with_urbdrc_factory`, `UsbHandle` |
-| (18) | `ConnectionHandler::on_authenticated` | `complete_security_upgrade`, through `ServerCredentialsHandler.auth_observer` and `macrdp::report_authentication`; candidates through `NegotiationContext.connection_handler` | trait method |
+| (18) | `ConnectionHandler::on_authenticated`. Upstream since Devolutions/IronRDP#2577 (merged 2026-12-03 as `5d523a31`, closes #1484); drops at the pin that includes it | `complete_security_upgrade`, through `ServerCredentialsHandler.auth_observer` and `macrdp::report_authentication`; candidates through `NegotiationContext.connection_handler` | trait method |
 | (19) | MS-RDPECAM camera | `rdcamera.rs` (`RdCameraChannelFactory`) | `with_camera_factory` |
-| (20) | Client-fingerprint log + `on_client_fingerprint` | top of `client_accepted` (not on reactivation), `macrdp::report_client_fingerprint` | trait method |
+| (20) | Client-fingerprint log + `on_client_fingerprint`. Upstream since Devolutions/IronRDP#2604 (merged 2026-12-04 as `a3a8127f`): `ConnectionInfo` carries `client_name`, `client_version`, `client_build` and `client_general_capabilities`; at the rebase, log the fingerprint from `on_connection_info` and drop this hook | top of `client_accepted` (not on reactivation), `macrdp::report_client_fingerprint` | trait method |
 | (25) | Our MS-RDPEAI microphone | `audin.rs` (`AudinChannelFactory`) | `with_audin_factory` |
-| (30) | An auto-reconnect cookie that fails verification falls back to a normal logon instead of denying the connection | `client_accepted`, the auto-reconnect check; `macrdp.rs` `is_stale_reconnect_cookie` | — |
+| (30) | An auto-reconnect cookie that fails verification falls back to a normal logon instead of denying the connection. Upstream since Devolutions/IronRDP#2465 (glamberson, merged 2026-11-29 as `41e777e4`, fixing our report #2280); drops at the pin that includes it | `client_accepted`, the auto-reconnect check; `macrdp.rs` `is_stale_reconnect_cookie` | — |
 | (35) | Optional Connect-Time Auto-Detection when auto-detect is enabled: an RTT probe, a 256 KiB bandwidth burst and a Network Characteristics Result between Client Info and licensing; later results report this connect-time bandwidth instead of the continuous figure. Based on clintcan/macrdp#235 by @JulyStar-Lv. Pairs with acceptor divergence (7) | `macrdp.rs` `connect_time_autodetect`, `await_autodetect_reply`, `connect_time_autodetect_hook`; the `accept_finalize_with_hooks` call in `accept_finalize`; `autodetect.rs` `connect_time_*`, `PendingBandwidth::ConnectTime`, `build_netchar_result` | `--network-autodetect` (macrdp: `enable_autodetect()` + a 1 s `ServerEvent::AutoDetectRttRequest` ticker) |
 | (36) | Pass the monitor-layout option to every connection and report the adopted layout (multi-monitor, with acceptor (8)); before a reactivation, ask the display for the layout it now serves | `server.rs` `PendingConnection::new`, `RdpServerOptions::honor_client_monitor_layout`, `ConnectionInfo::monitor_layout`, the `DeactivationReactivation` arm, `BoundDisplaySlot::monitor_layout`; `builder.rs`; `display.rs` | `with_honor_client_monitor_layout(bool)`, `ConnectionInfo::monitor_layout`, `RdpServerDisplay::monitor_layout()` |
 | (37) | Negotiate up to 8 preemption candidates at once instead of one, so a few silent connections can't keep the server from negotiating anyone (#307). Backport of Devolutions/IronRDP#2535 (merged 2026-12-02 as `13a0ffaf`); drops at the pin that includes it | `server.rs` `MAX_CONCURRENT_CANDIDATES`, `next_probe`, the `Preempt` arm of `serve_connection` (`probes`) | — |
@@ -214,7 +214,7 @@ says otherwise.
   not prepared" denials, so those attempts are fingerprinted too.
 - **(25)** Protocol version 1, and it opens the mic by itself from `process()`. Upstream's
   `RdpeaiServer` (version 2, opened by an event from the embedder) is not used.
-- **(30)** Added 2026-10-28 after a live FreeRDP test: restarting macrdp with a client connected made
+- **(30)** **Upstream since #2465 (`41e777e4`):** at the rebase, check that upstream also skips the credential validator for Client Info credentials when a cookie fails (the case below) before dropping ours. Added 2026-10-28 after a live FreeRDP test: restarting macrdp with a client connected made
   it auto-reconnect with the old process's cookie, which never verifies. Upstream denied it, FreeRDP
   retried about three times a second, and `auth_guard` locked out the client's address. MS-RDPBCGR
   3.3.5.3.11: "If logon with the cookie fails, the credentials supplied in the Client Info PDU SHOULD
@@ -329,6 +329,13 @@ multitransport client, a successful NLA for (18), and (20)'s placement in `clien
 
 ### Porting notes for the next rebase
 
+- **Drops at the next rebase (merged upstream, 2026-12-03):** (14) → `GraphicsPipelineHandler::accept_capabilities`
+  (#2590; move macrdp's decision there from `on_ready` and delete `GfxDvcBridge::with_decline_flag`), (18) →
+  upstream `on_authenticated` (#2577), (30) (#2465), (37) (#2535). Also arriving: rdpdr `1e0313b3` (never
+  unlink a file renamed onto itself).
+- **Also drops (merged 2026-12-04):** server (20) and acceptor (4) → upstream #2604 (`a3a8127f`). macrdp's
+  `conn_hooks.rs` moves to `on_connection_info`: the fingerprint log and the Mac-client check, which reads
+  `client_general_capabilities.major_platform_type == MajorPlatformType::OSX` instead of matching a string.
 - Keep upstream code as upstream wrote it. Put macrdp code in macrdp's files (`macrdp.rs` and the
   channel modules) and mark each hook edit in an upstream file with `(macrdp N)`.
 - Prefer upstream extension points (channel factories, `CreateDynamicChannel`, `ConnectionHandler`
@@ -344,7 +351,7 @@ IronRDP's workspace lints and is lint-clean under them.
 
 ### Divergences
 
-(4) **Client-fingerprint identity fields** (NOT upstreamed; added 2026-07-18).
+(4) **Client-fingerprint identity fields** (added 2026-07-18; **upstream since #2604, `a3a8127f`, 2026-12-04**: `AcceptorResult` `client_name`/`client_version`/`client_build`, the version as `gcc::RdpVersion` instead of a raw `u32`).
     `Acceptor` captures `client_name: String`, `client_version: u32` (raw
     `RdpVersion.0`) and `client_build: u32` from the GCC Client Core Data in
     `BasicSettingsWaitInitial`, next to upstream's own `keyboard_layout` /

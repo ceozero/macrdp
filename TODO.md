@@ -20,10 +20,13 @@ then delete; promote a parked item to *In flight* when work actually starts.
   resync drain, the frame-rate floor, the throttles) returned early and was lost, already counted as an attempt,
   so the last attempt never ran. Now an armed action skips those and runs. Unit test + live mstsc (10/10 ran).
   Ships in the next release.
-- [ ] **#342 (rophy) open:** blank-detector latch on 3 nonzero QoE reports in total, not in a row, for Windows
-  10 mstsc (live: 0 false recoveries in 80 connects vs 1-9). Asked (2026-12-02) whether the count rule should be
-  limited to clients advertising EGFX <= V10.6, since a Windows App for macOS blank (2026-07-23) sent 2 nonzero
-  reports before any attempt. Waiting on rophy; Linux CI green, macOS CI never got a runner.
+- [x] **#342 merged 2026-12-03 (rophy):** for clients whose newest EGFX version is V10.6 or older (mstsc), the
+  blank detector latches on 3 nonzero QoE reports in total (not in a row) and the 4 s fast path needs a lapse;
+  Windows App for macOS keeps the run rule (replay test of the 2026-07-23 blank still recovers). Windows 10
+  mstsc live: 0 false recoveries in 40 connects (was 10 of 40). The storm guard also resets on a clean latch.
+- [x] **#344 merged 2026-12-03 (rophy): audio ~25 ms sooner** (resampler chunk 960 frames = one SCK buffer,
+  3 FFT sub-chunks: 3.3 ms delay instead of 11.7; silence tail 9 x 20 ms). rophy measured FreeRDP; live-checked
+  2026-12-03 on Windows 11 mstsc (build 26100) against main 7054992: AAC over the lossy UDP tunnel, sounds fine.
 - [ ] **Fast connect: #337 + follow-ups #338 merged 2026-11-30.** Mini, first connects: EGFX ready 7.0 ->
   1.2-1.6 s, first picture 7.5 -> ~5 s. Live-testing found three follow-ups, all in #338: the start-up
   backoff (fast link + Unknown trend = Flat below the 400 ms ceiling), surfaces recreated after a mid-session
@@ -39,6 +42,9 @@ then delete; promote a parked item to *In flight* when work actually starts.
   at the remote screen's right edge, all four hot corners work, and both stay so after the client
   resizes the window. Unverified: an auto-hidden menu bar.
 
+- [x] **v0.14.0 released 2026-12-04** (rophy's #341 lossless text, #342, #343, #344; pin-project-lite 0.2.19 after
+  a yank). Notarized `macrdp-0.14.0-usb.dmg` (sha256 4dc2bf73…2bda, in SHA256SUMS, mounted checks passed), cask
+  bumped (`brew fetch` OK). No 48 h soak. The mini isn't on it (not on main); this MacBook runs main at 7054992.
 - [x] **v0.13.0 released 2026-12-01** (published, cask bumped with a Restart caveat, the mini runs the
   published build; rollback `~/macrdp-main-apps-bak` on the mini). No 48 h soak this time: watch the mini
   for a few days (fast connect's audio rebind, the EGFX re-advertise fix not yet seen live).
@@ -70,6 +76,16 @@ then delete; promote a parked item to *In flight* when work actually starts.
   back = server side). After the soak: an info line every few minutes with audio sent per path and the
   UDP tunnel's last client ack.
 
+- [x] **#346 merged 2026-12-04 (rophy):** FreeRDP 3's ainput wheel values (16.16 fixed point) are scaled to normal
+  wheel units, and its horizontal scroll negated: one notch now scrolls 2 lines, not 5, the right way. Unreleased.
+- [x] **Connect speed measured 2026-12-04 (mini, mstsc, timing build; detail in the notes).** Plain and Shield
+  modes: auth to first frame 1.3-1.7 s; a virtual-display re-size (smaller, bigger, or the first connect after a
+  restart) took 0.14-0.17 s; frames are ready ~0.8 s after auth and wait for the client's EGFX handshake, so the
+  server side is at its floor. **Detach is the outlier:** its panel-disable transaction takes ~10 s inside macOS
+  (in the background: it delays nothing visible, but delays the restore-windows gather and auto-unlock, and the
+  panel's return on disconnect takes ~10 s too), and its one test saw a 3.55 s re-size (not reproduced).
+  Shield hides the panel in 84 ms. Done in #347 (merged 2026-12-04): the manual and features.md recommend
+  Shield over Detach, and the capture's "first frame delivered" debug line logs once per capture stream.
 - [ ] **Slow first connect after a restart: remaining part (2026-11-25).** #303 fixed the re-mode
   (last-session-size) and the blank-detector misfire. Still open: (3) below.
   Auth to first frame 15.8 s on the first connect after a macrdp restart, 0.4-0.7 s on the next two.
@@ -92,10 +108,12 @@ then delete; promote a parked item to *In flight* when work actually starts.
     I/O off the connection loop, `mkdtemp` staging, capture-stop recovery, `SACLockScreenImmediate` for
     `--lock-on-disconnect`, and an opt-in File Provider paste. Not its power-default flip (`caffeinate
     -ims`) or per-session virtual display without live evidence.
-  - **Upstream IronRDP:** #2489 (ours: server-side connect-time auto-detect), #2514 (ours: cliprdr's
-    `initiate_file_copy` length check and silent renumbering), #2465 (glamberson: drops our divergence
-    (30)), #2477 (zrip for QOIZ; its author bumped zstd-safe to 7.4 as we asked, worth a thank-you). No
-    maintainer replies yet.
+  - **Upstream IronRDP (2026-12-03):** open issues #2489 (ours: server-side connect-time auto-detect,
+    divergence (35)) and #2514 (ours: cliprdr's `initiate_file_copy` length check and silent renumbering),
+    no maintainer replies yet. Merged and retiring divergences at the next fork rebase: #2465 (30),
+    #2535 (37), #2577 (18, closes #1484), #2590 (14). #2477 (zrip for QOIZ) merged 2026-11-30.
+    Next small upstream candidates: client name/build in `ConnectionInfo` (server 20 + acceptor 4) and
+    a setter for the multitransport protocol (acceptor 5).
   - **Cursor:** honour macOS's hidden flag without hiding the pointer while typing (Firefox's full-screen
     video; see known-quirks and the saved patch).
 
@@ -815,6 +833,16 @@ then delete; promote a parked item to *In flight* when work actually starts.
 - **Printer redirection (RDPDR printer device).** Not implemented; no current demand.
 
 ## Upstreaming watch (no action unless a release lands)
+
+- **▶ UPDATE 2026-12-03 — supersedes the 2026-09-16 note below.** Four divergences are merged upstream
+  and drop at the next fork rebase (22 → 18): (30) #2465 (glamberson, 41e777e4), (37) #2535 (13a0ffaf),
+  (18) #2577 (5d523a31, closes #1484), (14) #2590 (173761a4, `GraphicsPipelineHandler::accept_capabilities`).
+  At the rebase: (14) needs `h264.rs` to return `client_supports_avc` from the new hook and the bridge flag
+  removed, then a live check (Windows App for Android, or FreeRDP `/gfx:progressive`; Android re-verified
+  on the current build 2026-12-03); (30) check that upstream also skips the credential validator after a
+  failed cookie. Upstream's "Pull request automation" fails on every PR since 2026-12-03 00:02 UTC because
+  GitHub now blocks `pull_request_target` on public repos by default (a Devolutions setting; CI and the
+  bot review still run). Remaining candidates ranked in the `project_upstream_ironrdp_open_prs` memory.
 
 - **▶ UPDATE 2026-09-16 — supersedes the "ZERO open clintcan PRs" note below.** clintcan has 0 open
   upstream PRs and 2 open issues (#1484, #1969). Detail: the `project_upstream_ironrdp_open_prs` memory
