@@ -86,7 +86,7 @@ extension AppController {
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: "隐藏 macrdp", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 macrdp 控制器", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "退出 macrdp 菜单栏", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         let editItem = NSMenuItem()
@@ -597,7 +597,7 @@ private struct PermissionsTab: View {
                 permRow("屏幕录制", granted: screen) { model.controller.openScreenRecording() }
                 permRow("辅助功能", granted: accessibility) { model.controller.openAccessibility() }
                 Button("刷新状态") { refresh() }
-                Text("macrdp 需要这两项权限（授权给服务端 macrdp.app，而非本控制器）。"
+                Text("macrdp 需要这两项权限（在系统设置中勾选 macrdp.app）。"
                     + "状态从服务端日志读取。")
                     .font(.caption).foregroundColor(.secondary)
             }

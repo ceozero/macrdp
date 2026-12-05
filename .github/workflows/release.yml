@@ -65,7 +65,7 @@ jobs:
         with:
           key: dmg-${{ matrix.rust_target }}
 
-      - name: Build and assemble macrdp.app (${{ matrix.arch }})
+      - name: Build and assemble unified macrdp.app (${{ matrix.arch }})
         shell: bash
         run: |
           set -euo pipefail
@@ -74,15 +74,6 @@ jobs:
           CODESIGN_IDENTITY="-" \
             packaging/make-app.sh
 
-      - name: Build and assemble macrdpController.app (${{ matrix.arch }})
-        shell: bash
-        run: |
-          set -euo pipefail
-          TARGET_ARCH="${{ matrix.arch }}" \
-          SKIP_INSTALL=1 \
-          CODESIGN_IDENTITY="-" \
-            gui/make-tray-app.sh
-
       - name: Verify bundle architectures and signatures
         shell: bash
         run: |
@@ -90,11 +81,11 @@ jobs:
           ARCH="${{ matrix.arch }}"
           for bin in \
             target/macrdp.app/Contents/MacOS/macrdp \
+            target/macrdp.app/Contents/MacOS/macrdptray \
             target/macrdp.app/Contents/Resources/ifd-macrdp.bundle/Contents/MacOS/libifd_macrdp.dylib \
             target/macrdp.app/Contents/Resources/macrdp-mic.driver/Contents/MacOS/macrdp-mic \
             target/macrdp.app/Contents/Resources/macrdphud \
-            target/macrdp.app/Contents/Resources/macrdpshield \
-            target/macrdpController.app/Contents/MacOS/macrdptray; do
+            target/macrdp.app/Contents/Resources/macrdpshield; do
             actual="$(lipo -archs "$bin")"
             echo "$bin -> $actual"
             case " $actual " in
@@ -103,7 +94,6 @@ jobs:
             esac
           done
           codesign --verify --deep --strict target/macrdp.app
-          codesign --verify --strict target/macrdpController.app
 
       - name: Build DMG (${{ matrix.arch }})
         shell: bash
@@ -114,7 +104,7 @@ jobs:
           CODESIGN_IDENTITY="-" \
           DMG_NAME="macrdp-${{ matrix.arch }}.dmg" \
           VOL_NAME="macrdp (${{ matrix.arch }})" \
-            packaging/make-dmg.sh target/macrdp.app target/macrdpController.app
+            packaging/make-dmg.sh target/macrdp.app
           ls -lh "target/macrdp-${{ matrix.arch }}.dmg"
 
       - name: Upload DMG artifact
@@ -186,11 +176,17 @@ jobs:
             - **`macrdp-arm64.dmg`** — Apple Silicon（M1 / M2 / M3 / M4）
             - **`macrdp-x86_64.dmg`** — Intel Mac
 
-            内含 `macrdp.app` 服务端与简体中文版 `macrdpController.app` 菜单栏控制器。
+            已合并为单个 **`macrdp.app`**（内含后台服务端与简体中文菜单栏界面），DMG 内附带一键更新脚本 `update-latest.sh`。
 
-            > 提示：CI 构建为 ad-hoc 签名，首次打开如遇 macOS 安全拦截，请右键应用选择“打开”，或在终端执行：
+            ### 一键安装 / 更新（推荐，更新后不掉录屏与辅助功能权限）
+            ```bash
+            curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/scripts/update-latest.sh | bash
+            ```
+            首次运行会自动在本机钥匙串创建并信任 `macrdp-dev` 自签名证书（仅需输入一次登录密码）；后续每次运行同一条命令即可自动下载对应架构最新 DMG、清除隔离属性、用同一证书重签并重启服务。
+
+            > 如手动拖拽 DMG 安装，CI 构建为 ad-hoc 签名，首次打开如遇 macOS 安全拦截，请右键应用选择“打开”，或在终端执行：
             > ```bash
-            > xattr -cr /Applications/macrdp.app /Applications/macrdpController.app
+            > xattr -cr /Applications/macrdp.app
             > ```
           files: |
             out/macrdp-arm64.dmg

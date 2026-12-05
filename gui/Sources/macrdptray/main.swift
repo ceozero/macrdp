@@ -14,13 +14,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // path without touching the status bar (which needs a GUI app context).
     lazy var statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
-    /// The server's LaunchAgent label, derived from this controller's own bundle
-    /// id by stripping the ".controller" suffix — so whatever BUNDLE_PREFIX the
-    /// app was built with, the controller drives the matching agent. Falls back
-    /// to the default prefix for unbundled `swift run` during development.
+    /// The server's LaunchAgent label, derived from this bundle's own id (stripping
+    /// any legacy ".controller" suffix if ever run from an older separate bundle) —
+    /// so whatever BUNDLE_PREFIX the app was built with, it drives the matching
+    /// agent. Falls back to the default prefix for unbundled `swift run`.
     let label: String = {
-        if let bid = Bundle.main.bundleIdentifier, bid.hasSuffix(".controller") {
-            return String(bid.dropLast(".controller".count))
+        if let bid = Bundle.main.bundleIdentifier, !bid.isEmpty {
+            if bid.hasSuffix(".controller") {
+                return String(bid.dropLast(".controller".count))
+            }
+            return bid
         }
         return "com.clintcan.macrdp"
     }()
@@ -201,7 +204,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(item(st.loaded ? "启动服务" : "启动（首次运行将自动配置）", #selector(start)))
         }
         menu.addItem(.separator())
-        menu.addItem(item("退出控制器", #selector(quit)))
+        menu.addItem(item("退出菜单栏", #selector(quit)))
     }
 
     func item(_ title: String, _ sel: Selector) -> NSMenuItem {
@@ -216,8 +219,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Self-install on first run: locate the server app, onboard the Keychain
         // password, write + register the LaunchAgent — no Terminal step needed.
         guard let serverApp = locateServerApp() else {
-            alert(style: .warning, "未找到 macrdp.app",
-                  "请将 macrdp.app 和 macrdpController.app 一起放入 /Applications（或 ~/Applications），然后再点击启动。")
+            alert(style: .warning, "未找到 macrdp 服务端",
+                  "请将 macrdp.app 放入 /Applications（或 ~/Applications），然后再点击启动。")
             return
         }
         if !hasKeychainPassword() {
@@ -277,7 +280,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard let serverApp = locateServerApp() else {
             FileHandle.standardError.write(Data(
-                "error: macrdp.app not found next to the controller or in /Applications\n".utf8))
+                "error: macrdp server binary not found inside this bundle or in /Applications/macrdp.app\n".utf8))
             return 1
         }
         ensureConfigExists()
@@ -294,11 +297,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: - Self-install
 
-    /// Locate the server bundle (`macrdp.app`): next to this controller first
-    /// (the usual case — both dragged into the same folder), then the standard
-    /// install locations.
+    /// Locate the app bundle containing `Contents/MacOS/macrdp`: this bundle
+    /// itself first (unified `macrdp.app`), then a sibling `macrdp.app` or the
+    /// standard install locations (for unbundled `swift run` during development).
     func locateServerApp() -> URL? {
         let candidates = [
+            Bundle.main.bundleURL,
             Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("macrdp.app"),
             URL(fileURLWithPath: "/Applications/macrdp.app"),
             home.appendingPathComponent("Applications/macrdp.app"),

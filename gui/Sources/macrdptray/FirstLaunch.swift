@@ -36,7 +36,7 @@ extension AppController {
 
         let a = NSAlert()
         a.alertStyle = .informational
-        a.messageText = "macrdp 控制器在菜单栏中运行"
+        a.messageText = "macrdp 在菜单栏中运行"
         a.informativeText = """
             请在时钟附近找到显示器小图标。点击图标并选择“启动（首次运行将自动配置）”即可安装并启动 RDP 服务。
 

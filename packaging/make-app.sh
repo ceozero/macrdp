@@ -1,8 +1,11 @@
 #!/bin/bash
-# Build macrdp.app — a stably-signed bundle with the binary as a co-signed
-# helper at a fixed path, so the Screen Recording / Accessibility TCC grants
-# survive rebuilds. Designed for personal use, but the bundle layout is also
-# the foundation a future menu-bar GUI controller would spawn.
+# Build unified macrdp.app — a single stably-signed bundle containing both the
+# menu-bar GUI (Contents/MacOS/macrdptray, CFBundleExecutable) and the Rust RDP
+# server (Contents/MacOS/macrdp, launched directly by LaunchAgent) plus all
+# helper binaries and optional drivers/extensions. Keeping both under one
+# bundle ID eliminates duplicate apps and TCC mis-granting while preserving
+# two independent runtime processes (quitting the tray UI leaves the server
+# running).
 #
 # Usage:
 #   packaging/make-app.sh                 # build + bundle + ad-hoc sign + install
@@ -259,19 +262,72 @@ else
     echo "==> WARNING: macrdpshield not found; --shield-primary will REFUSE to start (unset SKIP_BUILD?)" >&2
 fi
 
-# 3. Sign the Mach-O executable, then the bundle (which seals Info.plist + the
-#    Resources, including the app icon + the embedded IFD bundle).
+# 2f. Embed the menu-bar GUI executable (CFBundleExecutable = macrdptray).
+#     Opening macrdp.app launches macrdptray; LaunchAgent runs Contents/MacOS/macrdp
+#     directly. Quitting the menu-bar UI leaves the background server running.
+if [ "${SKIP_BUILD:-0}" != "1" ]; then
+    echo "==> swift build -c release ${SWIFT_ARCH_FLAGS[*]} (macrdptray)"
+    ( cd "$REPO_ROOT/gui" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --product macrdptray )
+fi
+TRAY_BIN="${TRAY_BIN:-$SWIFT_BIN_DIR/macrdptray}"
+if [ ! -f "$TRAY_BIN" ] && [ -f "$REPO_ROOT/gui/.build/release/macrdptray" ]; then
+    TRAY_BIN="$REPO_ROOT/gui/.build/release/macrdptray"
+fi
+[ -x "$TRAY_BIN" ] || { echo "missing macrdptray binary at $TRAY_BIN (unset SKIP_BUILD?)" >&2; exit 1; }
+cp "$TRAY_BIN" "$STAGE/Contents/MacOS/macrdptray"
+chmod +x "$STAGE/Contents/MacOS/macrdptray"
+echo "==> embedded macrdptray (menu-bar GUI)"
+
+# 2g. Embed the one-click updater script if present so installed users can
+#     update directly without keeping the DMG around.
+if [ -f "$REPO_ROOT/scripts/update-latest.sh" ]; then
+    cp "$REPO_ROOT/scripts/update-latest.sh" "$STAGE/Contents/Resources/update-latest.sh"
+    chmod +x "$STAGE/Contents/Resources/update-latest.sh"
+    echo "==> embedded update-latest.sh"
+fi
+
+# 2h. Optional: embed the macrdp Camera CoreMediaIO system extension
+#     (CAMERA_EXTENSION=1). Needs a Developer ID + provisioning profile to activate.
+TRAY_ENT_ARG=""
+BUNDLE_ENT_ARG="$ENT_ARG"
+MERGED_ENT=""
+if [ "${CAMERA_EXTENSION:-0}" = "1" ]; then
+    [ "$IDENTITY" != "-" ] || echo "==> WARNING: ad-hoc camera-extension build won't activate (Developer ID + profiles needed)" >&2
+    TEAM_ID="${TEAM_ID:-$(printf '%s' "$IDENTITY" | sed -n 's/.*(\([A-Z0-9]\{10\}\)).*/\1/p')}"
+    APP_GROUP="${APP_GROUP:-${TEAM_ID:-TEAMIDXXXX}.$BUNDLE_PREFIX.macrdp}"
+    OUT_DIR="$REPO_ROOT/target" TEAM_ID="${TEAM_ID:-}" APP_GROUP="$APP_GROUP" \
+        CODESIGN_IDENTITY="$IDENTITY" BUNDLE_PREFIX="$BUNDLE_PREFIX" TARGET_ARCH="$TARGET_ARCH" \
+        "$PKG_DIR/make-camera-extension.sh"
+    EXT_SRC="$REPO_ROOT/target/$BUNDLE_ID.camera.systemextension"
+    [ -d "$EXT_SRC" ] || { echo "extension not built at $EXT_SRC" >&2; exit 1; }
+    mkdir -p "$STAGE/Contents/Library/SystemExtensions"
+    cp -R "$EXT_SRC" "$STAGE/Contents/Library/SystemExtensions/"
+    echo "==> embedded $(basename "$EXT_SRC")"
+    TRAY_ENT_ARG="--entitlements $PKG_DIR/macrdp-controller.entitlements"
+    if [ -n "$ENTITLEMENTS" ]; then
+        MERGED_ENT="$REPO_ROOT/target/macrdp-merged.entitlements"
+        cp "$ENTITLEMENTS" "$MERGED_ENT"
+        /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.system-extension.install bool true' "$MERGED_ENT" \
+            2>/dev/null || /usr/libexec/PlistBuddy -c 'Set :com.apple.developer.system-extension.install true' "$MERGED_ENT"
+        BUNDLE_ENT_ARG="--entitlements $MERGED_ENT"
+    else
+        BUNDLE_ENT_ARG="$TRAY_ENT_ARG"
+    fi
+fi
+
+# 3. Sign the Mach-O executables, then the outer bundle (which seals Info.plist +
+#    Resources + references to any pre-signed nested bundles).
 # Embed the provisioning profile (if any) BEFORE the bundle sign so it's sealed in.
 if [ -n "$PROVISION_PROFILE" ]; then
     cp "$PROVISION_PROFILE" "$STAGE/Contents/embedded.provisionprofile"
     echo "==> embedded provisioning profile"
 fi
-echo "==> codesign (hardened runtime, ts: $TS${ENT_ARG:+, entitlements})"
-# Entitlements go on the main executable (which actually runs) and the bundle.
-# The other signed items (IFD dylib/bundle, macrdphud, macrdpshield) deliberately
-# get NO entitlements — only macrdp needs the USB host-controller capability.
+echo "==> codesign (hardened runtime, ts: $TS${BUNDLE_ENT_ARG:+, entitlements})"
+# Do NOT use --deep on the outer bundle sign: embedded drivers / system extensions
+# already have their own signatures and entitlements.
 codesign --force --options runtime $TS $ENT_ARG -s "$IDENTITY" "$STAGE/Contents/MacOS/macrdp"
-codesign --force --options runtime $TS $ENT_ARG -s "$IDENTITY" "$STAGE"
+codesign --force --options runtime $TS $TRAY_ENT_ARG -s "$IDENTITY" "$STAGE/Contents/MacOS/macrdptray"
+codesign --force --options runtime $TS $BUNDLE_ENT_ARG -s "$IDENTITY" "$STAGE"
 codesign --verify --deep --strict "$STAGE"
 
 # 3b. Optional notarization (NOTARIZE=1, real Developer ID + NOTARY_PROFILE).
@@ -302,9 +358,10 @@ echo "Done. Installed: $APP_DIR/macrdp.app"
 codesign -dv "$APP_DIR/macrdp.app" 2>&1 | sed 's/^/    /'
 echo
 echo "Next:"
-echo "  1. Store the password once:"
-echo "       security add-generic-password -s macrdp -a \"\$(id -un)\" -w 'YOUR_PASSWORD'"
-echo "  2. Install + load the LaunchAgent:"
-echo "       APP_DIR=\"$APP_DIR\" packaging/install-launchagent.sh"
-echo "  3. Grant Screen Recording + Accessibility to macrdp.app when prompted"
-echo "     (System Settings -> Privacy & Security)."
+echo "  Launch the menu-bar app (self-installs LaunchAgent + Keychain password on first Start):"
+echo "    open \"$APP_DIR/macrdp.app\""
+echo "  Or set up headless via CLI:"
+echo "    1. security add-generic-password -s macrdp -a \"\$(id -un)\" -w 'YOUR_PASSWORD'"
+echo "    2. APP_DIR=\"$APP_DIR\" packaging/install-launchagent.sh"
+echo "    3. Grant Screen Recording + Accessibility to macrdp.app when prompted"
+echo "       (System Settings -> Privacy & Security)."

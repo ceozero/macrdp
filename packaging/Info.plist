@@ -13,8 +13,10 @@
     * NSAppleEventsUsageDescription IS a real purpose string and is included
       because macrdp drives AppleScript / System Events (Spotlight, paste).
 
-  LSUIElement=true makes this a background agent: no Dock icon, no menu bar.
-  The LaunchAgent (see launchagent.plist.template) is what actually runs it.
+  LSUIElement=true makes this a menu-bar / background app: no Dock icon.
+  Opening macrdp.app launches the menu-bar UI (Contents/MacOS/macrdptray),
+  while the LaunchAgent (see launchagent.plist.template) runs the Rust server
+  binary directly (Contents/MacOS/macrdp --config ...).
   CFBundleIdentifier (__BUNDLE_ID__ = $BUNDLE_PREFIX.macrdp) is substituted by
   make-app.sh.
 -->
@@ -27,7 +29,7 @@
     <key>CFBundleIdentifier</key>
     <string>__BUNDLE_ID__</string>
     <key>CFBundleExecutable</key>
-    <string>macrdp</string>
+    <string>macrdptray</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleVersion</key>

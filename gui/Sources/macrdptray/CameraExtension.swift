@@ -20,21 +20,21 @@ import os.log
 // stays installed across server restarts and auto-uninstalls when this controller
 // app is deleted.
 
-private let camLog = OSLog(subsystem: "com.clintcan.macrdp.controller", category: "camera-ext")
+private let camLog = OSLog(subsystem: "com.clintcan.macrdp", category: "camera-ext")
 
 final class CameraExtensionManager: NSObject, OSSystemExtensionRequestDelegate {
     static let shared = CameraExtensionManager()
 
     /// MUST match the embedded extension bundle's `CFBundleIdentifier`
     /// (packaging/make-camera-extension.sh + camera-Info.plist). The extension id is
-    /// a **child of this controller app's id** — macOS enforces that an embedded
+    /// a **child of this host app's id** — macOS enforces that an embedded
     /// system extension is prefixed by the host app's id — so it's simply
-    /// `<controller-id>.camera`, correct for any BUNDLE_PREFIX.
+    /// `<app-id>.camera`, correct for any BUNDLE_PREFIX.
     var extensionIdentifier: String {
         if let bid = Bundle.main.bundleIdentifier {
             return bid + ".camera"
         }
-        return "com.clintcan.macrdp.controller.camera"
+        return "com.clintcan.macrdp.camera"
     }
 
     private var onResult: ((Result<String, Error>) -> Void)?

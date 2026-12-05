@@ -8,8 +8,8 @@
 #
 # Usage:
 #   packaging/make-dmg.sh [App.app ...]
-#     With no args, includes target/macrdp.app and target/macrdpController.app
-#     if present.
+#     With no args, includes target/macrdp.app if present. Also bundles
+#     scripts/update-latest.sh when present so users can run one-click updates.
 #
 # Env:
 #   CODESIGN_IDENTITY="-"            "-" = ad-hoc (won't pass Gatekeeper); or a
@@ -29,24 +29,23 @@ OUT_DIR="${OUT_DIR:-$REPO_ROOT/target}"
 VERSION="$(grep -m1 '^version' "$REPO_ROOT/Cargo.toml" | cut -d'"' -f2)"
 [ -n "$VERSION" ] || { echo "could not read version from Cargo.toml" >&2; exit 1; }
 
-# Collect app bundles: explicit args, else the staged builds under target/.
+# Collect app bundles: explicit args, else the staged unified app under target/.
 apps=("$@")
 if [ ${#apps[@]} -eq 0 ]; then
-    for a in "$REPO_ROOT/target/macrdp.app" "$REPO_ROOT/target/macrdpController.app"; do
+    for a in "$REPO_ROOT/target/macrdp.app"; do
         [ -d "$a" ] && apps+=("$a")
     done
 fi
 [ ${#apps[@]} -gt 0 ] || { echo "no .app bundles given or found in target/ — build them first" >&2; exit 1; }
 for a in "${apps[@]}"; do [ -d "$a" ] || { echo "not a bundle: $a" >&2; exit 1; }; done
 
-# The controller must carry the camera system extension, embedded and allowed
+# Release builds must carry the camera system extension, embedded and allowed
 # by its entitlement and profile, or "Enable macrdp Camera" fails with
-# "Missing entitlement com.apple.developer.system-extension.install". The
-# v0.11.2 DMG shipped without it (#319): its controller was built without
-# CAMERA_EXTENSION=1. Build it as docs/camera-extension-setup.md says.
+# "Missing entitlement com.apple.developer.system-extension.install". Set
+# ALLOW_NO_CAMERA=1 for ad-hoc / local builds without the camera extension.
 if [ "${ALLOW_NO_CAMERA:-0}" != "1" ]; then
     for a in "${apps[@]}"; do
-        case "$(basename "$a")" in *Controller*.app) ;; *) continue ;; esac
+        case "$(basename "$a")" in macrdp.app|*Controller*.app) ;; *) continue ;; esac
         problems=()
         ls "$a"/Contents/Library/SystemExtensions/*camera*.systemextension >/dev/null 2>&1 \
             || problems+=("no camera system extension in Contents/Library/SystemExtensions")
@@ -70,6 +69,9 @@ mkdir -p "$OUT_DIR"
 
 echo "==> DMG v$VERSION (identity: $IDENTITY) including:"
 for a in "${apps[@]}"; do echo "      - $(basename "$a")"; done
+if [ -f "$REPO_ROOT/scripts/update-latest.sh" ]; then
+    echo "      - update-latest.sh"
+fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -77,6 +79,10 @@ STAGE="$WORK/dmg"
 mkdir -p "$STAGE"
 for a in "${apps[@]}"; do cp -R "$a" "$STAGE/"; done
 ln -s /Applications "$STAGE/Applications"   # drag-to-install target
+if [ -f "$REPO_ROOT/scripts/update-latest.sh" ]; then
+    cp "$REPO_ROOT/scripts/update-latest.sh" "$STAGE/update-latest.sh"
+    chmod +x "$STAGE/update-latest.sh"
+fi
 
 rm -f "$DMG"
 # Build a read-write DMG, lay out the icons in Finder (best-effort — needs the
@@ -110,12 +116,12 @@ tell application "Finder"
     set icon size of theViewOptions to 96
     $bg_clause
     try
-      set position of item "macrdp.app" of container window to {150, 150}
+      set position of item "macrdp.app" of container window to {160, 180}
     end try
     try
-      set position of item "macrdpController.app" of container window to {150, 320}
+      set position of item "update-latest.sh" of container window to {300, 320}
     end try
-    set position of item "Applications" of container window to {450, 230}
+    set position of item "Applications" of container window to {440, 180}
     update without registering applications
     delay 1
     close

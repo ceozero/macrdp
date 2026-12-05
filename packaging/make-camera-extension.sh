@@ -29,13 +29,20 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PKG_DIR="$REPO_ROOT/packaging"
 GUI_DIR="$REPO_ROOT/gui"
 BUNDLE_PREFIX="${BUNDLE_PREFIX:-com.clintcan}"
-# The extension bundle id MUST be a child of the container (controller) app id —
+# The extension bundle id MUST be a child of the container host app id —
 # macOS enforces that an embedded system extension's id is prefixed by the host
 # app's id, or activation fails validation.
-CONTROLLER_ID="$BUNDLE_PREFIX.macrdp.controller"
-CAMERA_ID="$CONTROLLER_ID.camera"
+HOST_ID="$BUNDLE_PREFIX.macrdp"
+CAMERA_ID="$HOST_ID.camera"
 IDENTITY="${CODESIGN_IDENTITY:--}"
 OUT_DIR="${OUT_DIR:-$REPO_ROOT/target}"
+TARGET_ARCH="${TARGET_ARCH:-$(uname -m)}"
+case "$TARGET_ARCH" in
+    arm64|aarch64) SWIFT_ARCH_FLAGS=(--arch arm64) ;;
+    x86_64) SWIFT_ARCH_FLAGS=(--arch x86_64) ;;
+    universal) SWIFT_ARCH_FLAGS=(--arch arm64 --arch x86_64) ;;
+    *) echo "unsupported TARGET_ARCH: $TARGET_ARCH" >&2; exit 1 ;;
+esac
 
 VERSION="$(grep -m1 '^version' "$REPO_ROOT/Cargo.toml" | cut -d'"' -f2)"
 [ -n "$VERSION" ] || { echo "could not read version from Cargo.toml" >&2; exit 1; }
@@ -62,9 +69,11 @@ echo "==> macrdp-camera.systemextension v$VERSION"
 echo "    id=$CAMERA_ID  team=$TEAM_ID  group=$APP_GROUP  mach=$MACH_SVC  identity=$IDENTITY"
 
 # 1. Build the extension executable.
-echo "==> swift build -c release --product macrdpcamera"
-( cd "$GUI_DIR" && swift build -c release --product macrdpcamera )
-BIN="$GUI_DIR/.build/release/macrdpcamera"
+echo "==> swift build -c release ${SWIFT_ARCH_FLAGS[*]} --product macrdpcamera"
+( cd "$GUI_DIR" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --product macrdpcamera )
+SWIFT_BIN_DIR="$(cd "$GUI_DIR" && swift build -c release "${SWIFT_ARCH_FLAGS[@]}" --show-bin-path)"
+BIN="$SWIFT_BIN_DIR/macrdpcamera"
+[ -x "$BIN" ] || BIN="$GUI_DIR/.build/release/macrdpcamera"
 [ -x "$BIN" ] || { echo "build produced no binary at $BIN" >&2; exit 1; }
 
 # 2. Assemble the .systemextension bundle. The bundle FILENAME must equal the
@@ -112,4 +121,4 @@ echo
 echo "Built: $EXT"
 codesign -dv --entitlements - "$EXT" 2>&1 | sed 's/^/    /' | head -20
 echo
-echo "Embed it with:  CAMERA_EXTENSION=1 CODESIGN_IDENTITY=\"$IDENTITY\" gui/make-tray-app.sh"
+echo "Embed it with:  CAMERA_EXTENSION=1 CODESIGN_IDENTITY=\"$IDENTITY\" packaging/make-app.sh"
