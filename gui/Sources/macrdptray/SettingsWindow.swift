@@ -598,7 +598,7 @@ private struct PermissionsTab: View {
                 permRow("辅助功能", granted: accessibility) { model.controller.openAccessibility() }
                 Button("刷新状态") { refresh() }
                 Text("macrdp 需要这两项权限（在系统设置中勾选 macrdp.app）。"
-                    + "状态从服务端日志读取。")
+                    + "点击“刷新状态”可实时检测当前授权状态。")
                     .font(.caption).foregroundColor(.secondary)
             }
         }

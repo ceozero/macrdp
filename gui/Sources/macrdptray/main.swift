@@ -1,4 +1,6 @@
 import AppKit
+import ApplicationServices
+import CoreGraphics
 import OpenDirectory
 import UniformTypeIdentifiers
 
@@ -120,10 +122,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
             .split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
     }
 
-    /// Latest TCC grant state the server logged (nil = not seen in recent log).
-    /// The server logs "<X> permission already granted" / "<X> permission NOT
-    /// granted" at startup; we can't query another process's TCC directly.
+    /// Live TCC grant state for this unified `macrdp.app` bundle.
+    /// Spawns a fresh `--check-permissions` child of ourselves so per-process
+    /// TCC caches (especially `CGPreflightScreenCaptureAccess`) reflect toggles
+    /// made in System Settings immediately without restarting the app or server.
+    /// Falls back to parsing `macrdp.log` when running unbundled (e.g. `swift run`).
     func permissionStatus() -> (screen: Bool?, accessibility: Bool?) {
+        if Bundle.main.bundleIdentifier != nil,
+           let exe = Bundle.main.executableURL?.path {
+            let out = run(exe, ["--check-permissions"])
+            if out.code == 0 {
+                var screen: Bool?
+                var ax: Bool?
+                for line in out.stdout.split(separator: "\n") {
+                    if line == "screen=1" { screen = true }
+                    else if line == "screen=0" { screen = false }
+                    else if line == "accessibility=1" { ax = true }
+                    else if line == "accessibility=0" { ax = false }
+                }
+                if screen != nil || ax != nil {
+                    return (screen, ax)
+                }
+            }
+        }
         var screen: Bool?
         var ax: Bool?
         for line in logTail() { // later lines win → most recent startup
@@ -810,6 +831,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 // Headless entry for scripted/MDM deploy + testing (no GUI, no status bar).
 let cliArgs = CommandLine.arguments
+if cliArgs.contains("--check-permissions") {
+    let screen = CGPreflightScreenCaptureAccess() ? 1 : 0
+    let ax = AXIsProcessTrusted() ? 1 : 0
+    print("screen=\(screen)\naccessibility=\(ax)")
+    exit(0)
+}
 if cliArgs.contains("--install-agent") || cliArgs.contains("--print-paths") {
     exit(AppController().runHeadless(cliArgs))
 }
