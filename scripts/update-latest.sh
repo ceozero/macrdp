@@ -94,15 +94,17 @@ USAGE
             ;;
     esac
 
-    local WORK_DIR
+    # Global (not local) so the EXIT trap can still read them after main() returns.
     WORK_DIR="$(mktemp -d)"
-    local MOUNT_POINT=""
+    MOUNT_POINT=""
     cleanup() {
-        if [ -n "${MOUNT_POINT:-}" ] && [ -d "$MOUNT_POINT" ]; then
+        if [ -n "${MOUNT_POINT:-}" ] && [ -d "${MOUNT_POINT:-}" ]; then
             hdiutil detach "$MOUNT_POINT" -quiet 2>/dev/null \
                 || hdiutil detach "$MOUNT_POINT" -force -quiet 2>/dev/null || true
         fi
-        rm -rf "$WORK_DIR"
+        if [ -n "${WORK_DIR:-}" ] && [ -d "${WORK_DIR:-}" ]; then
+            rm -rf "$WORK_DIR"
+        fi
     }
     trap cleanup EXIT
 
