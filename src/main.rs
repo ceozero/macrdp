@@ -37,6 +37,7 @@ mod health;
 mod input;
 mod keyboard_layout;
 mod last_size;
+mod local_socket;
 mod lock_activity;
 mod logging;
 mod main_display;
@@ -227,16 +228,16 @@ struct Args {
     /// instead of logical points — e.g. 3024×1964 instead of 1512×982 — so
     /// clients render crisp native pixels instead of upscaling a point-density
     /// frame. Off by default: it's ~4× the pixels (heavier on legacy/slow
-    /// links), and the win is biggest with --enable-h264 (compresses cleanly,
+    /// links), and the win is biggest with H.264 (compresses cleanly,
     /// the client downscales sharply). Ignored when --width/--height are set or
     /// with --virtual-display (already an explicit resolution). macOS-only.
     #[arg(long)]
     hidpi: bool,
 
-    /// Frame rate cap. Defaults to 15 for the legacy bitmap path, or 60 with
-    /// --enable-h264 (H.264 over mstsc holds a ~2-frame presentation buffer, so
-    /// 60fps keeps that buffer's wall-clock latency low enough that typing feels
-    /// immediate — at 30fps it lags ~2 keystrokes). Set explicitly to override.
+    /// Frame rate cap. Defaults to 60 with H.264 (H.264 over mstsc holds a
+    /// ~2-frame presentation buffer, so 60fps keeps that buffer's wall-clock
+    /// latency low enough that typing feels immediate — at 30fps it lags ~2
+    /// keystrokes), or 15 with --no-h264. Set explicitly to override.
     #[arg(long)]
     fps: Option<u32>,
 
@@ -515,23 +516,29 @@ struct Args {
     #[allow(dead_code)]
     network_autodetect_compat: bool,
 
-    /// Serve the display as H.264 video over the EGFX virtual channel
-    /// (MS-RDPEGFX, AVC420) instead of legacy RemoteFx/QOI BitmapUpdates.
-    /// Hardware-encoded via VideoToolbox. Falls back to the legacy path
-    /// automatically for clients that don't negotiate EGFX. Experimental;
+    /// Serve legacy RemoteFx/QOI BitmapUpdates only, not H.264. By default the
+    /// display is H.264 video over the EGFX virtual channel (MS-RDPEGFX,
+    /// AVC420), hardware-encoded via VideoToolbox, and a client that does not
+    /// advertise AVC420 gets the legacy path. Config key: ENABLE_H264=0.
     /// macOS-only.
-    #[arg(long)]
+    #[arg(long = "no-h264", action = clap::ArgAction::SetFalse)]
     enable_h264: bool,
 
-    /// Target H.264 bitrate in megabits/sec (only with --enable-h264).
+    /// No-op: H.264 is on by default. Accepted so existing command lines keep
+    /// working; --no-h264 turns H.264 off.
+    #[arg(long = "enable-h264", action = clap::ArgAction::SetTrue, hide = true)]
+    #[allow(dead_code)]
+    enable_h264_compat: bool,
+
+    /// Target H.264 bitrate in megabits/sec (H.264 only).
     /// Default 6. Raising it sharpens detail at the cost of bigger per-frame
     /// writes, which can fill the socket buffer and delay audio on a
     /// constrained link (e.g. Wi-Fi); try 8–12 if you have headroom.
     #[arg(long, default_value_t = 6)]
     bitrate: u32,
 
-    /// H.264 periodic keyframe (IDR) interval in seconds (only with
-    /// --enable-h264). Default 2. This is a safety net for transient decode
+    /// H.264 periodic keyframe (IDR) interval in seconds (H.264
+    /// only). Default 2. This is a safety net for transient decode
     /// glitches on small changes (e.g. mstsc's lingering garbled text while
     /// typing); large changes (window-to-front, scroll) can also force an
     /// immediate IDR if --keyframe-on-change is set (off by default). Lower self-heals
@@ -540,7 +547,7 @@ struct Args {
     #[arg(long, default_value_t = 2.0)]
     keyframe_interval: f32,
 
-    /// Force on-change H.264 keyframes (only with --enable-h264). OFF by
+    /// Force on-change H.264 keyframes (H.264 only). OFF by
     /// default. When enabled, a keyframe (IDR) is forced when a lot of the
     /// screen changes at once — a window raised to front, a scroll, an app
     /// launch — and briefly after a mouse click, so large updates render
@@ -561,7 +568,7 @@ struct Args {
     no_keyframe_on_change_compat: bool,
 
     /// Dirty-area threshold (percent of the frame) that triggers an on-change
-    /// keyframe (only with --enable-h264 + on-change keyframes). Lower catches
+    /// keyframe (H.264 with on-change keyframes only). Lower catches
     /// smaller updates (more IDRs); higher is more conservative. Default 20.
     #[arg(long, default_value_t = 20)]
     keyframe_change_pct: u64,
@@ -577,7 +584,7 @@ struct Args {
     keyframe_click_window_ms: u64,
 
     /// Max H.264 frames in the encode/ship pipeline before the capture loop
-    /// drops to the latest frame (only with --enable-h264). Bounds interactive
+    /// drops to the latest frame (H.264 only). Bounds interactive
     /// latency under sustained load: lower drops-to-latest sooner (snappier
     /// typing/window-switching during bursts) at the cost of more frame-skips;
     /// higher buffers more (smoother video) but lets a backlog build up. This
@@ -588,7 +595,7 @@ struct Args {
     h264_frames_in_flight: u32,
 
     /// Cap how far the server may run ahead of the client's frame
-    /// acknowledgements on the TCP path (only with --enable-h264): once more
+    /// acknowledgements on the TCP path (H.264 only): once more
     /// than N shipped frames are unacknowledged, captures are dropped (with a
     /// 10 fps trickle so the client keeps presenting) until it catches up.
     /// Without it, a client that decodes at roughly the rate we send builds a
@@ -602,7 +609,7 @@ struct Args {
     h264_max_unacked_frames: u32,
 
     /// Number of trailing "flush" frames re-sent after the last on-screen change
-    /// (only with --enable-h264). ScreenCaptureKit stops delivering frames on a
+    /// (H.264 only). ScreenCaptureKit stops delivering frames on a
     /// static screen, so the last change before a pause (e.g. the final
     /// keystroke) would otherwise sit in mstsc's ~2-frame AVC420 presentation
     /// buffer until the next change or periodic keyframe — the "typing follows
@@ -613,7 +620,7 @@ struct Args {
     #[arg(long, default_value_t = 4)]
     flush_frames: u32,
 
-    /// EXPERIMENTAL (only with --enable-h264): have ScreenCaptureKit deliver
+    /// EXPERIMENTAL (H.264 only): have ScreenCaptureKit deliver
     /// full-range BT.709 NV12 and hand those buffers straight to VideoToolbox,
     /// instead of BGRA that macrdp converts to NV12 on the CPU every frame.
     /// Measured at a 3456x2168 virtual display: 14.3 → 3.3 ms of CPU per
@@ -623,7 +630,7 @@ struct Args {
     #[arg(long)]
     capture_nv12: bool,
 
-    /// Do not send text losslessly (only with --enable-h264). By default each
+    /// Do not send text losslessly (H.264 only). By default each
     /// H.264 frame updates only the 32-px tiles that changed, and 200 ms after
     /// the last frame the changed tiles with few colors (text, UI) are sent
     /// again with ClearCodec, which is lossless: H.264 (4:2:0) blurs colored
@@ -796,7 +803,7 @@ struct Args {
     udp_migrate_egfx: bool,
 
     /// Opt-in (default OFF). Congestion-responsive H.264 bitrate, on BOTH the TCP
-    /// path and the UDP tunnel (only with --enable-h264): an AIMD controller reads
+    /// path and the UDP tunnel (H.264 only): an AIMD controller reads
     /// the standing queue delay (each frame's ship→ack round trip minus the
     /// windowed-minimum RTT, EWMA-smoothed) plus reliable-tunnel retransmits, and
     /// moves the VideoToolbox bitrate within [floor, --bitrate] — so --bitrate is a
@@ -812,7 +819,7 @@ struct Args {
     adaptive_bitrate: bool,
 
     /// Opt-in (default OFF; implies --enable-udp-multitransport,
-    /// requires --enable-aac and --enable-h264). Stream RDPSND audio over a LOSSY
+    /// requires --enable-aac and H.264). Stream RDPSND audio over a LOSSY
     /// UDP/DTLS tunnel with 1+1 redundancy instead of TCP — the loss-resilient audio
     /// path. The MS-RDPEA format handshake runs on a reliable DVC over TCP; AAC Wave2
     /// data is Soft-Synced onto a lossy (UdpFecL) RDPEUDP flow (deliver-on-arrival, no
@@ -831,7 +838,7 @@ struct Args {
     /// (e.g. mstsc full-screen on a 1920×1080 monitor) and serves the session
     /// at exactly that size, so the client presents the video 1:1 instead of
     /// rescaling it (client-side rescaling on mstsc costs typing latency and,
-    /// with --enable-h264, contributes to audio drift). Applies when mirroring
+    /// with H.264, contributes to audio drift). Applies when mirroring
     /// the primary display without --width/--height/--hidpi, and on
     /// --virtual-display (where the virtual display is re-moded to the
     /// client's size — --width/--height are its initial size, not a pin).
@@ -978,7 +985,7 @@ struct Args {
 #[cfg(target_os = "macos")]
 fn prevent_sleep() {
     let pid = std::process::id().to_string();
-    let res = std::process::Command::new("caffeinate")
+    let res = std::process::Command::new("/usr/bin/caffeinate")
         .args(["-dimsu", "-w", &pid])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -990,57 +997,92 @@ fn prevent_sleep() {
     }
 }
 
-/// Locate the `macrdphud` app-switcher overlay helper: `MACRDP_HUD_HELPER` env
-/// override, else the bundled copy next to us (`../Resources/macrdphud` from
-/// `Contents/MacOS/macrdp`), else the dev build (`gui/.build/release/macrdphud`
-/// up the repo tree from `target/<profile>/macrdp`).
+/// The largest message a client may send on a static channel. Without it a
+/// message is bounded only by its declared length, up to 4 GiB. The largest
+/// legitimate ones are clipboard content, which arrives whole (an 8K
+/// screenshot as a DIB is about 127 MiB); drive reads (at most the 256 KiB NFS
+/// read size) and clipboard file chunks (at most 1 MiB) are far smaller. A
+/// larger message ends the session.
+const MAX_STATIC_CHANNEL_MESSAGE: usize = 256 * 1024 * 1024;
+
+/// The largest message a client may send on a dynamic channel. The largest
+/// legitimate ones are a raw camera frame (about 4 MB at 1080p), a USB
+/// transfer and an EGFX cache import offer (65,542 bytes). A larger message
+/// closes its channel; the session goes on.
+const MAX_DYNAMIC_CHANNEL_MESSAGE: usize = 64 * 1024 * 1024;
+
+// The caps must stay above the largest legitimate messages named above.
+const _: () = {
+    assert!(MAX_STATIC_CHANNEL_MESSAGE > 7680 * 4320 * 4 + 124); // an 8K DIB
+    assert!(MAX_STATIC_CHANNEL_MESSAGE > 1024 * 1024); // a clipboard file chunk
+    assert!(MAX_DYNAMIC_CHANNEL_MESSAGE > 1920 * 1080 * 2); // a raw 1080p frame
+    assert!(MAX_DYNAMIC_CHANNEL_MESSAGE > 65_542); // an EGFX cache import offer
+};
+
+/// Locate the `macrdphud` app-switcher overlay helper; see [`locate_helper`].
 #[cfg(target_os = "macos")]
 fn locate_hud_helper() -> Option<std::path::PathBuf> {
-    if let Some(p) = std::env::var_os("MACRDP_HUD_HELPER") {
-        let p = std::path::PathBuf::from(p);
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    let exe = std::env::current_exe().ok()?;
-    // Bundled: .../macrdp.app/Contents/MacOS/macrdp -> .../Contents/Resources/macrdphud
-    if let Some(macos_dir) = exe.parent() {
-        let bundled = macos_dir.join("../Resources/macrdphud");
-        if bundled.is_file() {
-            return Some(bundled);
-        }
-    }
-    // Dev: .../<repo>/target/<profile>/macrdp -> .../<repo>/gui/.build/release/macrdphud
-    let dev = exe
-        .ancestors()
-        .nth(3)
-        .map(|root| root.join("gui/.build/release/macrdphud"));
-    dev.filter(|p| p.is_file())
+    locate_helper("macrdphud", "MACRDP_HUD_HELPER")
 }
 
-/// Locate the `macrdpshield` blanking helper. Same search order as
-/// [`locate_hud_helper`]: `MACRDP_SHIELD_HELPER` env override, else the bundled
-/// copy (`../Resources/macrdpshield`), else the dev build.
+/// Locate the `macrdpshield` blanking helper; see [`locate_helper`].
 #[cfg(target_os = "macos")]
 fn locate_shield_helper() -> Option<std::path::PathBuf> {
-    if let Some(p) = std::env::var_os("MACRDP_SHIELD_HELPER") {
-        let p = std::path::PathBuf::from(p);
-        if p.is_file() {
-            return Some(p);
+    locate_helper("macrdpshield", "MACRDP_SHIELD_HELPER")
+}
+
+/// Locate a helper binary `name`, which macrdp runs as its child, so it gets
+/// macrdp's Screen Recording and Accessibility permissions. The search is:
+/// the bundled copy next to us (`../Resources/<name>` from
+/// `Contents/MacOS/macrdp`), else, for a Cargo build in `target/<profile>/`,
+/// the dev build (`gui/.build/release/<name>` in the repo). The `env_override`
+/// variable names a path to use instead, honoured in debug builds only: in a
+/// release build anything that could set the server's environment (the
+/// LaunchAgent plist) could otherwise point it at any program.
+#[cfg(target_os = "macos")]
+fn locate_helper(name: &str, env_override: &str) -> Option<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os(env_override) {
+        if cfg!(debug_assertions) {
+            let p = std::path::PathBuf::from(p);
+            if p.is_file() {
+                return Some(p);
+            }
+        } else {
+            warn!(
+                var = env_override,
+                "ignoring the helper path override: release builds use the bundled helper"
+            );
         }
     }
     let exe = std::env::current_exe().ok()?;
-    if let Some(macos_dir) = exe.parent() {
-        let bundled = macos_dir.join("../Resources/macrdpshield");
-        if bundled.is_file() {
-            return Some(bundled);
+    helper_candidates(&exe, name)
+        .into_iter()
+        .find(|p| p.is_file())
+}
+
+/// Where [`locate_helper`] looks for `name`, given the server's own path: the
+/// bundle's `Contents/Resources`, and only when `exe` is a Cargo build
+/// (`<repo>/target/<profile>/<exe>`) the repo's `gui/.build/release`. The
+/// installed app is never a Cargo build, so a directory an admin could
+/// create next to it (`/Applications/gui/...`) is never consulted. Pure.
+#[cfg(target_os = "macos")]
+fn helper_candidates(exe: &std::path::Path, name: &str) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let Some(exe_dir) = exe.parent() else {
+        return out;
+    };
+    if exe_dir.file_name().is_some_and(|n| n == "MacOS") {
+        out.push(exe_dir.join("../Resources").join(name));
+    }
+    let profile_dir = exe_dir;
+    if let Some(target) = profile_dir.parent() {
+        if target.file_name().is_some_and(|n| n == "target") {
+            if let Some(repo) = target.parent() {
+                out.push(repo.join("gui/.build/release").join(name));
+            }
         }
     }
-    let dev = exe
-        .ancestors()
-        .nth(3)
-        .map(|root| root.join("gui/.build/release/macrdpshield"));
-    dev.filter(|p| p.is_file())
+    out
 }
 
 /// Spawn the shield helper. Unlike the HUD helper (cosmetic, so a miss is a
@@ -1058,22 +1100,26 @@ fn spawn_shield_helper() -> Result<std::process::Child> {
              fully visible while the session claims to be headless."
         )
     })?;
+    // The helper's only channel is its stdin: one end of a socket pair whose
+    // other end shield.rs keeps. Nothing listens on a port.
+    let (ours, theirs) = std::os::unix::net::UnixStream::pair()
+        .context("creating the shield helper's socket pair")?;
     let mut cmd = std::process::Command::new(&path);
     cmd.env("MACRDP_SHIELD_PARENT", std::process::id().to_string());
-    if let Some(port) = std::env::var_os("MACRDP_SHIELD_PORT") {
-        cmd.env("MACRDP_SHIELD_PORT", port);
-    }
     // stderr is INHERITED, not nulled (the HUD helper nulls all three). Every
     // helper-side diagnostic — bind failure, a display it could not shield, the
     // achieved count — goes to stderr, and nulling it made macrdp structurally
     // blind to exactly the failures that leave the desktop visible. Inheriting
     // lands them in macrdp.err.log under the LaunchAgent.
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::inherit());
+    cmd.stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(
+        theirs,
+    )))
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::inherit());
     let child = cmd
         .spawn()
         .with_context(|| format!("spawning the shield helper {}", path.display()))?;
+    shield::set_stream(ours);
     info!(
         shield_pid = child.id(),
         helper = %path.display(),
@@ -1082,8 +1128,9 @@ fn spawn_shield_helper() -> Result<std::process::Child> {
     Ok(child)
 }
 
-/// Spawn the app-switcher HUD helper. Passes the loopback port and our pid (so it
-/// self-exits if we die). Returns the child handle to hold for our lifetime.
+/// Spawn the app-switcher HUD helper, with one end of a socket pair as its
+/// stdin (its only channel; switcher_hud.rs keeps the other end) and our pid
+/// (so it self-exits if we die). Returns the child handle to hold for our lifetime.
 #[cfg(target_os = "macos")]
 fn spawn_hud_helper() -> Option<std::process::Child> {
     let Some(path) = locate_hud_helper() else {
@@ -1094,16 +1141,23 @@ fn spawn_hud_helper() -> Option<std::process::Child> {
         );
         return None;
     };
+    let (ours, theirs) = match std::os::unix::net::UnixStream::pair() {
+        Ok(pair) => pair,
+        Err(e) => {
+            warn!("could not create the app-switcher HUD helper's socket pair: {e}");
+            return None;
+        }
+    };
     let mut cmd = std::process::Command::new(&path);
     cmd.env("MACRDP_HUD_PARENT", std::process::id().to_string());
-    if let Some(port) = std::env::var_os("MACRDP_HUD_PORT") {
-        cmd.env("MACRDP_HUD_PORT", port);
-    }
-    cmd.stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+    cmd.stdin(std::process::Stdio::from(std::os::fd::OwnedFd::from(
+        theirs,
+    )))
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null());
     match cmd.spawn() {
         Ok(child) => {
+            switcher_hud::set_stream(ours);
             info!(hud_pid = child.id(), helper = %path.display(), "app-switcher HUD helper spawned");
             Some(child)
         }
@@ -1254,7 +1308,7 @@ fn check_password_file_access(mode: u32, owner: u32, euid: u32) -> Result<()> {
 /// which prints the password on stdout. The Keychain entry has to be
 /// created out-of-band; this never prompts the user interactively.
 fn read_password_from_keychain(username: &str) -> Result<Zeroizing<String>> {
-    let out = std::process::Command::new("security")
+    let out = std::process::Command::new("/usr/bin/security")
         .args([
             "find-generic-password",
             "-s",
@@ -2819,8 +2873,8 @@ fn args_from_config(path: &Path) -> Result<Args> {
         }
         argv.push("--keychain".into());
     }
-    if on("ENABLE_H264", false) {
-        argv.push("--enable-h264".into());
+    if !on("ENABLE_H264", true) {
+        argv.push("--no-h264".into());
     }
     if on("ENABLE_AAC", false) {
         argv.push("--enable-aac".into());
@@ -3005,6 +3059,8 @@ fn args_from_config(path: &Path) -> Result<Args> {
             "MACRDP_GUARD_COOLDOWN_BASE_SECS",
         ),
         ("GUARD_COOLDOWN_MAX_SECS", "MACRDP_GUARD_COOLDOWN_MAX_SECS"),
+        ("GUARD_MAX_PENDING", "MACRDP_GUARD_MAX_PENDING"),
+        ("GUARD_EXEMPT_LOOPBACK", "MACRDP_GUARD_EXEMPT_LOOPBACK"),
         // Health-check watchdog (env-driven like the auth guard; on by default
         // when headless). See src/health.rs.
         ("HEALTH_CHECK", "MACRDP_HEALTHCHECK"),
@@ -3018,7 +3074,7 @@ fn args_from_config(path: &Path) -> Result<Args> {
         ),
         ("HEALTHCHECK_FAILURES", "MACRDP_HEALTHCHECK_FAILURES"),
         // Blank recovery (the mstsc reconnect-blank auto-heal, needs
-        // --enable-h264) + the auto-reconnect cookie. Env-driven like the
+        // H.264) + the auto-reconnect cookie. Env-driven like the
         // guard (read in h264.rs per connection / main.rs at server build,
         // both after this bridge runs). BLANK_RECOVERY=0 is the ask that
         // motivated bridging: disabling the detector for an overlay-link
@@ -3106,10 +3162,6 @@ fn args_from_config(path: &Path) -> Result<Args> {
             "LOCK_ON_DISCONNECT_DELAY_MS",
             "MACRDP_LOCK_ON_DISCONNECT_DELAY_MS",
         ),
-        // Loopback live-telemetry endpoint port (--stats-endpoint). Read via
-        // getenv() in stats::default_port(); bridged like the USB/camera knobs
-        // above so STATS_PORT can be set from config.env.
-        ("STATS_PORT", "MACRDP_STATS_PORT"),
         // --multi-monitor: the most monitors a mid-session layout may have
         // (CaptureDisplay::monitor_count).
         ("MULTI_MONITOR_MAX", "MACRDP_MULTI_MONITOR_MAX"),
@@ -3295,8 +3347,12 @@ async fn async_main() -> Result<()> {
         stats
             .aac
             .store(args.enable_aac, std::sync::atomic::Ordering::Relaxed);
-        let port = crate::stats::default_port();
-        tokio::spawn(crate::stats::serve(port, stats));
+        match crate::stats::socket_path() {
+            Some(path) => {
+                tokio::spawn(crate::stats::serve(path, stats));
+            }
+            None => warn!("stats endpoint: HOME is not set, so there is no socket path"),
+        }
     }
 
     if args.multi_monitor {
@@ -4035,19 +4091,19 @@ async fn async_main() -> Result<()> {
         );
     }
 
-    // Video-path heads-up. With --enable-h264 the active vs AVC420-fallback cases
+    // Video-path heads-up. With H.264 (the default) the active vs AVC420-fallback cases
     // are logged later (h264.rs, once the client's EGFX caps are known); the only
     // gap is the h264-disabled case, which never reaches that code — so name the
     // legacy path and point at the crisp option here. Answers the common "the
     // picture is grainy / not sure what codec it negotiated" question.
     if !args.enable_h264 {
         info!(
-            "video codec: legacy bitmap path (RemoteFX/QOI/NSCodec/raw, client-negotiated). \
-             For crisp H.264 on capable clients (mstsc, Microsoft Remote Desktop, FreeRDP, \
-             Thincast) pass --enable-h264 (AVC420 over EGFX)."
+            "video codec: legacy bitmap path (RemoteFX/QOI/NSCodec/raw, client-negotiated), \
+             because H.264 is off (--no-h264 or ENABLE_H264=0). Without it, capable clients \
+             (mstsc, Microsoft Remote Desktop, FreeRDP, Thincast) get H.264 (AVC420 over EGFX)."
         );
         if args.capture_nv12 {
-            warn!("--capture-nv12 has no effect without --enable-h264; capturing BGRA");
+            warn!("--capture-nv12 has no effect with --no-h264; capturing BGRA");
         }
     }
 
@@ -4058,7 +4114,7 @@ async fn async_main() -> Result<()> {
         "text and UI tiles are sent again with ClearCodec when the screen is quiet \
          (single-monitor sessions; --no-lossless-text turns it off)"
     } else if !args.enable_h264 {
-        "needs --enable-h264"
+        "needs H.264 (off: --no-h264)"
     } else if args.no_lossless_text {
         "--no-lossless-text"
     } else {
@@ -4142,7 +4198,7 @@ async fn async_main() -> Result<()> {
     // 0 = unknown.
     let link_rtt_ms = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
 
-    // EGFX/H.264 video pipeline (macOS-only; opt-in via --enable-h264). One
+    // EGFX/H.264 video pipeline (macOS-only; on unless --no-h264). One
     // clone drives the builder's GfxServerFactory (protocol side); another
     // rides on CaptureDisplay, where the capture loop feeds it BGRA frames.
     // --multi-monitor: written by `MonitorLayoutHook` when a client connects.
@@ -4371,7 +4427,10 @@ async fn async_main() -> Result<()> {
     // - the input release, so keys, buttons and modifiers still down are
     //   released when a connection ends.
     let mut hooks: Vec<Box<dyn ironrdp_server::ConnectionHandler>> = Vec::new();
-    hooks.extend(auth_guard::AuthGuardHandler::from_env());
+    hooks.extend(auth_guard::AuthGuardHandler::from_env(
+        args.bind.ip().is_loopback(),
+    ));
+    hooks.push(Box::new(conn_hooks::FingerprintLogHook));
     hooks.push(Box::new(display_awake::AwakeHook));
     if let Some(activity) = &lock_activity {
         hooks.push(Box::new(lock_activity::ActivityHook(Arc::clone(activity))));
@@ -4476,6 +4535,8 @@ async fn async_main() -> Result<()> {
         // over. Without this the default (Queue) leaves the second client hanging
         // in the listen backlog until the first disconnects.
         .with_connection_policy(ironrdp_server::ConnectionPolicy::Preempt)
+        .with_max_static_channel_message_size(MAX_STATIC_CHANNEL_MESSAGE)
+        .with_max_dynamic_channel_message_size(MAX_DYNAMIC_CHANNEL_MESSAGE)
         .build();
     if let Some(deferred) = &deferred_setup {
         let _ = deferred
@@ -4516,14 +4577,15 @@ async fn async_main() -> Result<()> {
                 enable_aac = args.enable_aac,
                 enable_h264 = args.enable_h264,
                 "--enable-lossy-audio needs --enable-aac (MS-RDPEA requires AAC for the lossy DVC) \
-                 AND --enable-h264 (the lossy-audio Soft-Sync rides the EGFX dispatch path); without \
+                 AND H.264, not --no-h264 (the lossy-audio Soft-Sync rides the EGFX dispatch path); without \
                  both, audio stays on TCP"
             );
         }
     }
     let _udp_listener = if args.enable_udp_multitransport || args.enable_lossy_audio {
-        // The server ISN isn't client-validated; seed it from the clock to avoid a
-        // new RNG dependency (the security-relevant value is the cookie, not this).
+        // A fallback only: the listener gives each peer a random ISN (the RDPEUDP
+        // open completes when the peer acknowledges it), and uses this seed only
+        // if the OS RNG fails.
         let isn_seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.subsec_nanos())
@@ -4712,6 +4774,33 @@ mod detach_restart_tests {
 
 #[cfg(test)]
 mod lock_on_disconnect_tests {
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn helpers_are_found_only_in_the_bundle_or_a_cargo_build() {
+        use std::path::{Path, PathBuf};
+        assert_eq!(
+            super::helper_candidates(
+                Path::new("/Applications/macrdp.app/Contents/MacOS/macrdp"),
+                "macrdphud"
+            ),
+            vec![PathBuf::from(
+                "/Applications/macrdp.app/Contents/MacOS/../Resources/macrdphud"
+            )],
+            "the installed app never looks outside its bundle"
+        );
+        assert_eq!(
+            super::helper_candidates(
+                Path::new("/src/macrdp/target/release/macrdp"),
+                "macrdpshield"
+            ),
+            vec![PathBuf::from("/src/macrdp/gui/.build/release/macrdpshield")]
+        );
+        assert!(
+            super::helper_candidates(Path::new("/usr/local/bin/macrdp"), "macrdphud").is_empty()
+        );
+    }
+
     use super::{parse_lock_on_disconnect_delay_ms, LOCK_ON_DISCONNECT_DELAY_DEFAULT_MS};
 
     #[test]
@@ -5151,6 +5240,28 @@ mod config_tests {
     }
 
     #[test]
+    fn h264_is_on_unless_turned_off() {
+        let p = write_temp("h1", "ENABLE_H264=0\n");
+        assert!(!args_from_config(&p).unwrap().enable_h264);
+        fs::remove_file(&p).ok();
+        let p = write_temp("h2", "ENABLE_H264=1\n");
+        assert!(args_from_config(&p).unwrap().enable_h264);
+        fs::remove_file(&p).ok();
+        assert!(Args::try_parse_from(["macrdp"]).unwrap().enable_h264);
+        assert!(
+            !Args::try_parse_from(["macrdp", "--no-h264"])
+                .unwrap()
+                .enable_h264
+        );
+        // The old opt-in flag is still accepted.
+        assert!(
+            Args::try_parse_from(["macrdp", "--enable-h264"])
+                .unwrap()
+                .enable_h264
+        );
+    }
+
+    #[test]
     fn empty_config_matches_wrapper_defaults() {
         let path = write_temp("empty", "\n# nothing set\n");
         let args = args_from_config(&path).unwrap();
@@ -5159,7 +5270,7 @@ mod config_tests {
         assert_eq!(args.bind.to_string(), "127.0.0.1:3390");
         assert!(args.keychain);
         assert!(!args.virtual_display);
-        assert!(!args.enable_h264);
+        assert!(args.enable_h264, "H.264 is on by default");
         assert!(!args.enable_udp_multitransport);
         assert!(!args.udp_migrate_egfx);
     }

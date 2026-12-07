@@ -10,10 +10,11 @@ src/auth_guard.rs Connection-level auth hardening (Tier 1.2): per-source-IP
                   passed in for deterministic tests) + the ConnectionHandler
                   adapter (AuthGuardHandler) for the single-process serve path.
                   On by default, loopback-exempt, env-tunable (MACRDP_CONN_GUARD /
-                  MACRDP_GUARD_* / MACRDP_AUDIT_LOG), zero vendored divergence
-                  (reuses ironrdp-server's existing ConnectionHandler seam).
-                  Lockout is heuristic (errored/short ⇒ failure, clean long
-                  session resets) so a benign disconnect never locks anyone out.
+                  MACRDP_GUARD_* / MACRDP_AUDIT_LOG), through ironrdp-server's
+                  ConnectionHandler seam. The lockout counts refused NLA logons
+                  (on_authenticated_from, fork divergence 38, which carries the
+                  client's address), takeover attempts included; only an
+                  accepted logon resets it.
 src/capture.rs    ScreenCaptureKit → BgrA32 BitmapUpdate, dirty-rect driven
 src/cursor.rs     NSCursor → RGBAPointer, hashed for change detection
 src/input.rs      RDP scancodes/mouse PDUs → CGEvent synthesis (US ANSI by
@@ -97,7 +98,8 @@ src/rdpdr/        RDPDR drive redirection — the macrdp side of the server-side
                   mount (MacRdpdrHandler keeps a HashMap<device_id, Surface>).
                   Surface::Drop unmounts on disconnect. smartcard.rs: the
                   smart-card bridge (--enable-smartcard-redirection). When a
-                  Smartcard device is announced, binds 127.0.0.1:40242 and serves
+                  Smartcard device is announced, binds the Unix socket
+                  ~/Library/Application Support/macrdp/scard.sock and serves
                   macrdp's own PC/SC IFD handler (ifd-handler/ cdylib, loaded by
                   com.apple.ifdreader), mapping its POWER_ON/OFF/TRANSMIT/PRESENCE
                   protocol to RdpdrHandle::scard_* (MS-RDPESC) calls on the
@@ -158,7 +160,7 @@ src/virtual_display/    Opt-in headless display via undocumented
                         private_api.rs (the maintenance boundary —
                         when Apple changes the API in a future macOS,
                         update only that file).
-src/h264.rs       EGFX/H.264 video pipeline (opt-in via --enable-h264).
+src/h264.rs       EGFX/H.264 video pipeline (default; off with --no-h264).
                   Bridges the VideoToolbox encoder (src/videotoolbox.rs) to
                   upstream's GraphicsPipelineServer: per SCK frame, encode →
                   non-blocking drain → AVC420 (Annex-B framing) → DRDYNVC →
@@ -309,9 +311,9 @@ build.rs          Bakes Xcode Swift-runtime rpath into the final binary
 
 (vendor/ironrdp-{server,acceptor,rdpdr,dvc}/
                           DE-VENDORED 2026-11-20 (#225). The four forks are now
-                          clintcan/IronRDP, branch `macrdp-79e763a0`: upstream
-                          79e763a0 plus one commit per divergence (until the
-                          79e763a0 pin: branch `macrdp`, on upstream e258f6a0).
+                          clintcan/IronRDP, branch `macrdp-fc998f1c`: upstream
+                          fc998f1c plus one commit per divergence (earlier pins:
+                          `macrdp-79e763a0`, and before it `macrdp` on e258f6a0).
                           Cargo.toml takes every
                           ironrdp-* crate from that branch at one rev. The
                           divergence logs are in docs/ironrdp-divergences.md.

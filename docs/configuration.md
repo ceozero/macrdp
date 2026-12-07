@@ -26,7 +26,7 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
 --hidpi                   Capture the primary display at backing (Retina) pixel
                           resolution instead of logical points (e.g. 3024×1964
                           vs 1512×982) for crisp native pixels. ~4× the pixels;
-                          best with --enable-h264. Ignored with --width/--height
+                          best with H.264. Ignored with --width/--height
                           or --virtual-display. See [video.md](video.md). macOS-only.
 --no-client-resolution    Serve the Mac's native size instead of adopting the
                           resolution the client requests at connect. By default,
@@ -116,31 +116,33 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
                           `none` to disable translation. Keys are translated via
                           UCKeyTranslate and posted as Unicode; the Mac's own
                           input source is untouched. macOS-only.
---fps N                   Frame rate cap (default 15, or 60 with --enable-h264
+--fps N                   Frame rate cap (default 60, or 15 with --no-h264
                           — see [video.md](video.md) for why H.264 wants the higher rate)
---enable-h264             Stream the display as H.264 over EGFX (AVC420),
-                          hardware-encoded via VideoToolbox, instead of legacy
-                          bitmaps. Falls back to legacy automatically for
-                          clients that don't negotiate H.264. See [video.md](video.md).
+--no-h264                 Send legacy bitmaps only. By default the display is
+                          H.264 over EGFX (AVC420), hardware-encoded via
+                          VideoToolbox, and clients that don't negotiate H.264
+                          get legacy bitmaps. Config key: ENABLE_H264=0.
+                          --enable-h264 is still accepted and does nothing.
+                          See [video.md](video.md).
 --bitrate N               Target H.264 bitrate in Mbps (default 6; only with
-                          --enable-h264). Raise it (8–12) for sharper detail if
+                          H.264). Raise it (8–12) for sharper detail if
                           you have bandwidth headroom. With --adaptive-bitrate it
                           is the ceiling, not a fixed target. Config key: BITRATE
                           (the menu-bar controller's Media section sets it).
 --keyframe-interval SECS  H.264 periodic keyframe (IDR) interval in seconds
-                          (default 2; only with --enable-h264). Safety net for
+                          (default 2; only with H.264). Safety net for
                           transient decode glitches; fractional values OK.
 --keyframe-on-change      Force on-change H.264 keyframes (OFF by default; only
-                          with --enable-h264): an IDR on large changes (window-
+                          with H.264): an IDR on large changes (window-
                           to-front, scroll, app launch) and briefly after a click.
                           The periodic interval + flush-burst already cover this,
                           so enable it only if big updates lag. See [video.md](video.md).
 --flush-frames N          Trailing frames re-sent after each change to drain
                           mstsc's presentation buffer (default 4; only with
-                          --enable-h264). Stops the last keystroke before a pause
+                          H.264). Stops the last keystroke before a pause
                           lagging until the next keyframe. 0 disables. See [video.md](video.md).
 --no-lossless-text        Do not send text losslessly (default ON; only with
-                          --enable-h264). Each H.264 frame updates only the
+                          H.264). Each H.264 frame updates only the
                           32-pixel tiles that changed, and 200 ms after the screen
                           stops changing the changed tiles with few colors (text,
                           UI) are sent again with ClearCodec, which is lossless:
@@ -316,7 +318,7 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
                           audio (MACRDP_UDP_SECOND_TUNNEL=0 turns it off).
 --adaptive-bitrate        Opt-in. Congestion-responsive H.264 rate control on
                           both the UDP tunnel and the TCP path (only with
-                          --enable-h264): an AIMD controller reads the client's
+                          H.264): an AIMD controller reads the client's
                           frame-ack lag (EWMA-smoothed) + retransmits and live-
                           adjusts the encoder bitrate within [floor, --bitrate
                           ceiling] — backs off under congestion, climbs back when
@@ -324,7 +326,7 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
                           target: set it high (e.g. 8) and let it adapt. Off by
                           default.
 --enable-lossy-audio      Opt-in (implies --enable-udp-multitransport;
-                          needs --enable-aac + --enable-h264). Stream RDPSND audio
+                          needs --enable-aac + H.264). Stream RDPSND audio
                           over a LOSSY UDP/DTLS tunnel instead of TCP — the loss-
                           resilient audio path. AAC Wave2 data rides a lossy
                           RDPEUDP flow (deliver-on-arrival, no retransmit) and each
@@ -332,15 +334,16 @@ packaging side, see [../packaging/README.md](../packaging/README.md).
                           dedups), so an independent-loss link of rate p drops a
                           payload only at p^2. Verified smooth on mstsc at
                           5/10/15% loss where single-send glitches. Off by default.
---stats-endpoint          Expose a loopback (127.0.0.1) READ-ONLY live-telemetry
+--stats-endpoint          Expose a READ-ONLY live-telemetry
                           endpoint the menu-bar controller's Status pane reads:
                           current H.264 bitrate + ceiling, link RTT, standing
                           queue, fps, frames sent, session size. One JSON line per
                           connect, then closes — NO disk writes (the snapshot is
                           in-memory, updated in the encode path). Default OFF; the
                           runtime path is a byte-identical no-op when off. Carries
-                          no client IP/hostname. Port MACRDP_STATS_PORT (40245).
-                          Config keys: STATS_ENDPOINT, STATS_PORT.
+                          no client IP/hostname. A Unix socket next to config.env
+                          (stats.sock, mode 0600, this user only).
+                          Config key: STATS_ENDPOINT.
 ```
 
 `RUST_LOG=debug` for verbose logging. Under `RUST_LOG`, `rustls=error` is added unless the value
@@ -361,19 +364,20 @@ MACRDP_CONN_GUARD=1               # master switch (0/off = disable rate-limit + 
 MACRDP_AUDIT_LOG=1                # connection audit log (independent of the guard)          [AUDIT_LOG]
 MACRDP_GUARD_RL_MAX=10            # max attempts per window per IP (0 = no rate-limit)        [GUARD_RL_MAX]
 MACRDP_GUARD_RL_WINDOW_SECS=60    # rate-limit sliding window                                 [GUARD_RL_WINDOW_SECS]
-MACRDP_GUARD_FAIL_THRESHOLD=5     # consecutive failures before lockout (0 = no lockout)      [GUARD_FAIL_THRESHOLD]
-MACRDP_GUARD_FAILFAST_SECS=3      # only errored connections that fail this fast (pre-handshake) count toward lockout  [GUARD_FAILFAST_SECS]
+MACRDP_GUARD_FAIL_THRESHOLD=5     # consecutive refused logons before lockout (0 = no lockout) [GUARD_FAIL_THRESHOLD]
+MACRDP_GUARD_FAILFAST_SECS=3      # audit label only: unauthenticated errors this fast log as failures  [GUARD_FAILFAST_SECS]
 MACRDP_GUARD_COOLDOWN_BASE_SECS=30  # first lockout length, doubles per extra failure          [GUARD_COOLDOWN_BASE_SECS]
 MACRDP_GUARD_COOLDOWN_MAX_SECS=900  # lockout escalation cap (15 min)                          [GUARD_COOLDOWN_MAX_SECS]
+MACRDP_GUARD_MAX_PENDING=3        # connections per address awaiting a login verdict (0 = no cap)  [GUARD_MAX_PENDING]
+MACRDP_GUARD_EXEMPT_LOOPBACK=     # loopback bypasses the guard; default: only when BIND is loopback  [GUARD_EXEMPT_LOOPBACK]
 ```
 
 The lockout **escalates and auto-expires** (no manual unlock): with the defaults it triggers
 at the 5th consecutive failure, then 30s → 60 → 120 → 240 → 480 → 900s (cap) as the IP keeps
-failing past each cooldown; **a clean session — or any connection that got past the handshake
-— resets that IP to 0**. It's heuristic: only a connection that errored *and* failed within
-the fail-fast window (~3s, i.e. never authenticated) counts as a failure, so a reconnecting
-real client (mstsc reconnect-blank, flaky link) and a single benign disconnect (mstsc's
-first-connect cert-prompt "Broken pipe") never lock you out. Audit lines are
+failing past each cooldown. A failure is a **refused NLA logon** (including a takeover
+attempt while another session is live), and **only an accepted logon resets that IP to 0**;
+how an unauthenticated connection ends neither counts nor resets. A client that authenticated
+and then errored (mstsc reconnect-blank, flaky link) never counts. Audit lines are
 tagged `macrdp::audit`: `grep 'macrdp::audit' ~/Library/Logs/macrdp.log` shows
 `event="accept|reject|auth|disconnect"` with `src_ip`/`src_port`, and (for rejects) the reason
 and retry-after. The `auth` event is the explicit CredSSP/NLA login verdict
@@ -396,7 +400,7 @@ copy-paste collector configs: **`docs/siem-forwarding.md`**.
 `MACRDP_LOG_MAX_FILES` (default 5); see `--log-dir`. The audit file has its own
 `MACRDP_AUDIT_LOG_MAX_BYTES` / `MACRDP_AUDIT_LOG_MAX_FILES`.)
 
-### Blank recovery + auto-reconnect (on by default with `--enable-h264`)
+### Blank recovery + auto-reconnect (on by default with H.264)
 
 The mstsc reconnect-blank auto-heal: on a detected blank the server sends a bare
 core Deactivation–Reactivation that makes mstsc re-map its retained surface and
@@ -475,10 +479,10 @@ Both restore the original layout when the last client disconnects, and both auto
 # Higher frame rate, custom cert dir.
 ./macrdp --fps 30 --cert-dir ~/.macrdp-certs
 
-# H.264 video over EGFX — much lower bandwidth AND crisper than legacy bitmaps.
-# Recommended for mstsc / Microsoft Remote Desktop / FreeRDP / Thincast: the
-# default legacy bitmap path looks grainy on those clients by comparison.
-./macrdp --enable-h264
+# Legacy bitmaps only, not H.264 (the default). H.264 has much lower bandwidth
+# and looks crisper on mstsc / Microsoft Remote Desktop / FreeRDP / Thincast;
+# use this only for a client that has trouble with it.
+./macrdp --no-h264
 
 # Make Windows shortcuts (Ctrl+C/V/X/…) drive macOS copy/paste; keep VSCode's
 # integrated terminal on real Ctrl.

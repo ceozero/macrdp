@@ -22,14 +22,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 > - `docs/oss-rdp-server-comparison.md` — the verified evidence behind the "first OSS
 >   RDP server to…" claims (and what NOT to claim). Read before repeating any of them.
 > - `docs/ironrdp-divergences.md` — macrdp's divergences in the `ironrdp-*` crates, which
->   come from clintcan/IronRDP (branch `macrdp-79e763a0`). Read before changing an IronRDP crate.
+>   come from clintcan/IronRDP (branch `macrdp-fc998f1c`). Read before changing an IronRDP crate.
 
 ## Status
 
 Functional v0 — daily-driver usable on a trusted LAN and over the internet
-(VPN/ZeroTier). **Latest release: v0.14.0** (rophy's lossless text over H.264 with ClearCodec #341, audio ~25 ms
-sooner #344, blank recovery: Windows 10 mstsc false recoveries #342 and lost armed attempts #343;
-v0.13.0: LaunchAgent runs Interactive #331/#335/#339, fast connect #337/#338, simpler controller #324).
+(VPN/ZeroTier). **Latest release: v0.16.0** (security release: GHSA-hj29-c88f-pgxc UDP + login lockout,
+GHSA-cq74-q9j5-33c7 local channels closed to other accounts; smart-card handler protocol 2, reinstall needed;
+v0.15.0: rophy's H.264 by default #353, keys released on a focus-in #351, IronRDP rebased onto fc998f1c #350).
 **Per-release detail — what shipped, what was verified live, the war stories — lives in
 `docs/release-history.md`; read it before reasoning about when/why something changed.**
 Release cuts update that file, the README Status (replace the **Latest** line and push the

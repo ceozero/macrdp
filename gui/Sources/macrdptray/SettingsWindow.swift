@@ -295,12 +295,12 @@ private struct VideoTab: View {
         // Sections only: the Media or Advanced pane supplies the Form.
         Group {
             Section("视频") {
-                Toggle("H.264 视频编码（EGFX / AVC420）", isOn: model.boolBinding("ENABLE_H264"))
+                Toggle("H.264 视频编码（EGFX / AVC420）", isOn: model.boolBinding("ENABLE_H264", default: true))
                 Text("以 H.264 视频流传输画面 — 相比传统位图大幅节省带宽，推荐开启。"
                     + "不支持 H.264 解码的客户端会自动回退。")
                     .font(.caption).foregroundColor(.secondary)
                 Toggle("NV12 直接采集（低 CPU 占用，实验性）", isOn: model.boolBinding("CAPTURE_NV12"))
-                    .disabled(!model.bool("ENABLE_H264"))
+                    .disabled(!model.bool("ENABLE_H264", default: true))
                 Text("由 ScreenCaptureKit 直接输出 NV12 交给 VideoToolbox 硬件编码，大幅降低 CPU 占用"
                     + "（会自动关闭 ClearCodec 无损文字细化）。仅 H.264 模式下有效。")
                     .font(.caption).foregroundColor(.secondary)
@@ -311,9 +311,9 @@ private struct VideoTab: View {
                     set: { model.setBitrate(String($0)) }), in: 1...50) {
                     Text("码率上限：\(model.bitrateMbps) Mbps")
                 }
-                .disabled(!model.bool("ENABLE_H264"))
+                .disabled(!model.bool("ENABLE_H264", default: true))
                 Toggle("自适应码率（网络拥塞时自动降码率）", isOn: model.boolBinding("ADAPTIVE_BITRATE"))
-                    .disabled(!model.bool("ENABLE_H264"))
+                    .disabled(!model.bool("ENABLE_H264", default: true))
                 Text("上限为最大码率。开启自适应后，遇到网络拥塞（窄带宽/丢包）会自动降低码率，"
                     + "恢复后再逐步回升；链路通畅时维持上限。仅 H.264 有效。")
                     .font(.caption).foregroundColor(.secondary)
@@ -497,6 +497,7 @@ private struct RedirectionTab: View {
     @ObservedObject var model: SettingsModel
     /// Bumped after an install/remove so the driver status is re-read.
     @State private var micRefresh = 0
+    @State private var scardRefresh = 0
     var body: some View {
         // Sections only: the Media or Advanced pane supplies the Form.
         Group {
@@ -508,8 +509,22 @@ private struct RedirectionTab: View {
                     .font(.caption).foregroundColor(.secondary)
             }
             Section("智能卡") {
+                let status: AppController.SmartcardHandlerStatus = {
+                    _ = scardRefresh
+                    return model.controller.smartcardHandlerStatus()
+                }()
                 Toggle("智能卡重定向", isOn: model.boolBinding("ENABLE_SMARTCARD_REDIRECTION"))
-                Button("安装智能卡处理程序…") { model.controller.installSmartcardHandler() }
+                Button(status == .updateRequired ? "更新智能卡处理程序…"
+                           : "安装智能卡处理程序…") {
+                    model.controller.installSmartcardHandler()
+                    scardRefresh += 1
+                }
+                if status == .updateRequired {
+                    Text("处理程序状态：已安装，但版本过旧，无法与当前 macrdp 通信 — 更新后智能卡才能正常工作")
+                        .font(.caption)
+                } else if status == .installed {
+                    Text("处理程序状态：已安装").font(.caption)
+                }
                 Text("处理程序只需安装一次（需要管理员权限及一个 USB 触发设备）。")
                     .font(.caption).foregroundColor(.secondary)
             }
@@ -569,7 +584,7 @@ private struct AdvancedTab: View {
             Section("诊断") {
                 Toggle("实时统计端点", isOn: model.boolBinding("STATS_ENDPOINT"))
                 Text("允许“状态”页显示实时视频码率、链路 RTT 和帧率。"
-                    + "仅本机回环（127.0.0.1）只读访问，不写磁盘。点击“应用”后生效。")
+                    + "仅当前用户私有的本地 Unix Socket 只读访问，不写磁盘。点击“应用”后生效。")
                     .font(.caption).foregroundColor(.secondary)
             }
             Section("附加启动参数") {
@@ -652,7 +667,7 @@ struct ConnectionInfo {
     static let none = ConnectionInfo(connected: false, ip: nil, name: nil, build: nil)
 }
 
-/// Live H.264 telemetry from the server's opt-in loopback stats endpoint.
+/// Live H.264 telemetry from the server's opt-in stats endpoint.
 struct LiveStats {
     let bitrateBps: Int
     let ceilingBps: Int
@@ -815,17 +830,14 @@ extension AppController {
         return ConnectionInfo(connected: true, ip: clientIP, name: name, build: build)
     }
 
-    /// Live H.264 telemetry from the server's opt-in loopback stats endpoint
-    /// (nil if it isn't enabled / not reachable). `nc` reads the single JSON line
-    /// the endpoint writes on connect, then exits when the server closes; `</dev/null`
-    /// so it never waits on stdin and `-w 1` caps it if the port isn't listening.
+    /// Live H.264 telemetry from the server's opt-in stats endpoint (nil if it
+    /// isn't enabled / not reachable): a Unix socket next to config.env that
+    /// only this user can connect to. `nc -U` reads the single JSON line the
+    /// server writes on connect; `-w 1` caps it if nothing is listening. Run
+    /// directly, not through a shell, so the path is never interpolated.
     func liveStats() -> LiveStats? {
-        // The port is interpolated into a shell command below, and config.env is
-        // user-editable — so validate it's a real port number (digits, 1…65535).
-        // A non-numeric value can never reach the shell; it falls back to 40245.
-        let raw = readConfig()["STATS_PORT"].flatMap { $0.isEmpty ? nil : $0 } ?? "40245"
-        let port = UInt16(raw).flatMap { $0 == 0 ? nil : String($0) } ?? "40245"
-        let out = run("/bin/bash", ["-c", "/usr/bin/nc -w 1 127.0.0.1 \(port) </dev/null 2>/dev/null"])
+        let socket = configURL.deletingLastPathComponent().appendingPathComponent("stats.sock").path
+        let out = run("/usr/bin/nc", ["-U", "-w", "1", socket])
         guard let data = out.stdout.data(using: .utf8),
               let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         func int(_ k: String) -> Int { (o[k] as? NSNumber)?.intValue ?? 0 }
