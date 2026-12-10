@@ -587,6 +587,12 @@ private struct AdvancedTab: View {
                     + "仅当前用户私有的本地 Unix Socket 只读访问，不写磁盘。点击“应用”后生效。")
                     .font(.caption).foregroundColor(.secondary)
             }
+            Section("本地中继") {
+                Toggle("接受来自本地中继的连接", isOn: model.boolBinding("RELAY_SOCKET"))
+                Text("适用于本机运行的隧道或反向代理：通过私有 Unix Socket 转发连接并传递客户端真实地址，"
+                    + "使登录限制和审计日志能够识别实际来源。仅当前账户可访问该 Socket。点击“应用”后生效。")
+                    .font(.caption).foregroundColor(.secondary)
+            }
             Section("附加启动参数") {
                 TextField("附加参数", text: model.stringBinding("EXTRA_FLAGS"), prompt: Text("例如：--fps 30"))
                 Text("原样传递给服务端，用于设置上方未涵盖的命令行参数。")

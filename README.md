@@ -49,10 +49,12 @@ curl -fsSL https://raw.githubusercontent.com/ceozero/macrdp/main/scripts/update-
 
 v0 — daily-driver usable on a trusted LAN and over a VPN (ZeroTier, high-latency and mobile links included). Scope and limits: [Production readiness](#production-readiness).
 
-**Latest: [v0.16.0](https://github.com/clintcan/macrdp/releases/latest)** — a security release (two advisories): UDP multitransport and the login lockout hardened, and local channels closed to other accounts on the Mac. Smart-card users: reinstall the handler after upgrading.
+**Latest: [v0.17.0](https://github.com/clintcan/macrdp/releases/latest)** — a local relay socket: a tunnel or reverse proxy on the Mac can forward connections with each client's real address, so the login lockout and the audit log see the actual client (off by default, with a controller switch).
 
 **Recent releases**
 
+- **v0.16.1** (2026-12-08) — one virtual display identity across starts (macOS no longer gains a display on every start), plus notes on a switched-off monitor and two mstsc quirks
+- **v0.16.0** (2026-12-07) — security release (two advisories): UDP multitransport and the login lockout hardened, local channels closed to other accounts on the Mac
 - **v0.15.0** (2026-12-06) — H.264 video by default, keys released in another window no longer stay down, macrdp built on current upstream IronRDP
 - **v0.14.0** (2026-12-04) — sharp text over H.264, sound about 25 ms sooner, steadier blank recovery on Windows 10 mstsc
 - **v0.13.0** (2026-12-01) — snappier sessions (no longer a background daemon), a faster first connect, a simpler controller with a user manual

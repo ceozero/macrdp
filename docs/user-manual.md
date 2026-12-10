@@ -201,6 +201,11 @@ clients a normal one (see [Configuration](configuration.md)).
   copes better with a busy link. *Move video onto UDP* is experimental. Slow links (VPNs) stay on
   TCP automatically, and other clients ignore it.
 - **Live statistics endpoint**: shows live video figures in [Status](#status).
+- **Accept connections from a local relay**: for a tunnel or reverse proxy running on this Mac. It
+  forwards connections through a private socket and tells macrdp each client's real address, so
+  sign-in limits and the audit log see the actual client rather than the Mac itself. Leave it off
+  unless your relay's instructions ask for it. Setting one up, with an HAProxy example:
+  [The local relay socket](relay-socket.md).
 - **Extra flags**, **Edit config.env directly…**, **Open Logs**: for settings not in the window,
   and for troubleshooting (see [Configuration](configuration.md) for every option).
 - **Permissions**: whether macrdp has Screen Recording and Accessibility, with buttons to the right
@@ -293,11 +298,19 @@ client.
 **Video is choppy or slow.** Over a VPN, lower the bitrate (Media) or turn off the client's
 Retina option. Heavy work on the Mac itself (a big compile, for instance) also slows the session.
 
+**Sessions get choppier over days on a Mac whose monitor is switched off.** A monitor that is off but
+still plugged in can leave macOS's color service busy around the clock. Unplug the monitor (or keep
+it on), then see [this note](macos-gotchas.md) for the one-time cleanup.
+
 **The sound stopped, or lags behind the picture.** Press **Ctrl+Alt+Shift+R**.
 
 **With several monitors, the whole desktop is squeezed into the middle.** mstsc's **Smart
 sizing** is on and scaled the session into a one-monitor window. Turn Smart sizing off (the
 window's system menu, then save the connection), or for now restore the window and maximize it.
+
+**mstsc shows scrollbars, or the desktop doesn't resize when you maximize the window or move it
+to another monitor.** mstsc saved a fixed size the last time it was closed while windowed. In
+mstsc's **Display** tab, move the size slider back to **Full Screen**, then connect.
 
 **Some windows are missing.** Press **Ctrl+Alt+G** to bring them onto the remote display.
 
