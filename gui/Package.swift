@@ -25,8 +25,10 @@ let package = Package(
         .executableTarget(
             name: "macrdptray",
             path: "Sources/macrdptray",
+            resources: [.copy("Localizations")],
             linkerSettings: [.linkedFramework("SystemExtensions")]
         ),
+        .testTarget(name: "macrdptrayTests", dependencies: ["macrdptray"]),
         .executableTarget(name: "macrdphud", path: "Sources/macrdphud"),
         .executableTarget(name: "macrdpshield", path: "Sources/macrdpshield"),
         .executableTarget(

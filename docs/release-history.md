@@ -4,6 +4,60 @@ What each release delivered, newest first. (This is the narrative version —
 see the [GitHub releases](https://github.com/clintcan/macrdp/releases) for
 tags, dates, and downloadable artifacts.)
 
+## v0.19.0 — the controller in Chinese and Japanese, and a faster app switcher
+
+A feature release.
+
+- **The controller in Simplified Chinese, Traditional Chinese and Japanese (#377, thanks @wakewon; #392).** A language menu in the controller and Settings follows macOS by default and switches live, without losing unsaved settings. Each language is one folder of strings, so adding another needs no code; anything not yet translated shows in English, and CI checks every table. The server's notifications and permission prompts are localized too. The Chinese lock warning uses Apple's own names for the Lock Screen setting.
+- **A faster app switcher (#385, #386, thanks @antonmos).** With the switcher HUD on, a Tab press only moves the highlight and the app switches once, on release, as native Cmd+Tab does; the process list is no longer rescanned mid-hold. Bringing an app forward now runs off the input path with a 250 ms limit per call, so a busy or hung app can no longer stall the keyboard and mouse.
+- **Click or hover the switcher's icons (#387, thanks @antonmos).** Hovering an icon in the HUD selects it, clicking switches to that app.
+- **Settings captions wrap (#390).** Long explanations in Settings › Display and Advanced were cut off after one line; they now show in full under their switch.
+- **Docs (#389):** the manual says plainly that the screen-hiding modes cover the screen only while someone is connected, and points to Lock while away.
+- **CI (#393):** the Linux build jobs now block outbound network traffic outside an allowlist instead of only logging it.
+
+**Verified before release**
+
+- fmt, clippy (stable and nightly) and all 656 tests run locally on macOS, plus the controller's 25 Swift tests and the translation check; CI green on Linux for every PR. GitHub's macOS runners were scarce on 14–15 December, so some macOS CI jobs were cancelled while queued; for #385 and #392 the affected checks passed on an earlier commit or were run locally.
+- #385–#387 live-checked by their author (Windows App for macOS, `--shield-primary`, HUD on). #377 is covered by its unit tests and the translation check; not yet tried live in every language.
+
+## v0.18.0 — guided permission setup, a sharp picture on phones, and a session-only microphone
+
+A feature release.
+
+- **Guided permission setup (#376, thanks @wakewon).** The controller now walks you through Screen Recording and Accessibility in a Setup Guide, shows whether each is granted, and opens the right System Settings pane. When you grant one while the server runs, the server restarts by itself once nothing is connected (only when it runs as the LaunchAgent). In mirror mode macrdp now starts listening before Screen Recording is granted: a client can sign in and is then refused with "insufficient privileges" until macrdp.app has access, and a startup warning says so. If capture is refused with an ambiguous error, macrdp checks both grants in a fresh process and allows one verified retry instead of blocking until restart; audio stays off during that one attempt.
+- **A sharp picture on iPhone and other small clients without H.264 (#373, thanks @antonmos).** Clients that decline H.264 get BGRA capture (no colour-format round trip) and, on a small client, the virtual display runs 1:1 at the session size instead of being scaled from a HiDPI mode.
+- **Show "macrdp Microphone" only during a session (#380, #374 microphone half).** An opt-in switch under Settings › Media › Microphone: the device is then listed only while a client redirects its microphone (or an app still records from it), so it doesn't clutter device pickers when nobody is connected. It applies at once; update the microphone driver (Settings › Media) to get it.
+- **Light and dark app icons (#375, thanks @wakewon).** The app icons follow macOS's icon style; with the default style the Dock and Finder show a new light icon, and the familiar navy one with the dark style.
+- **Clipboard stall warnings (#381, thanks @antonmos, and #384).** When an RDP client stops answering clipboard requests (seen with Windows App for macOS), macrdp now says so in the log instead of failing silently. Log-only; clipboard behaviour is unchanged.
+- **Alt+Tab or Cmd+Tab to Finder with no window open brings Finder forward (#382, thanks @antonmos)**, as native Cmd+Tab does, instead of leaving the previous app in front. Window cycling (Cmd+`) no longer stops on Finder's desktop.
+
+**Verified before release**
+
+- fmt, clippy (stable and nightly) and all 646 tests run locally on macOS, plus the controller's 20 Swift tests; CI green on Linux and macOS for every PR.
+- #376 live on a MacBook: Setup Guide state, a normal connection, Screen Recording revoked (sign-in, then refused) and re-granted (exactly one automatic restart per grant, only while idle), and a connection afterwards.
+- #380 live on a MacBook: the device hides and reappears with a session, stays while an app records, survives a Core Audio restart, and another account can't change the setting.
+- #373 and #382 confirmed live by their author; #375's icons built and checked with Xcode 27.
+
+## v0.17.1 — sound on every connection, and video that recovers after congestion
+
+A fix release for the two known issues listed in the last releases.
+
+- **No sound on some connections (#368).** When a connection resizes the virtual display, the system-audio capture stream could go on delivering only silence (all-zero samples) for the whole session, while the Mac was in fact playing sound; macrdp drops silent audio, so the client heard nothing. It struck on some resizes, not all, which is why it looked like "the first connection after a restart". macrdp now asks Core Audio whether something is playing, and if the capture has delivered only zeros for 1.5 s while it is, it rebuilds the capture stream (with a backoff, at most 5 times until sound arrives). Each connection also logs when its first audible audio arrived (`audio: first audible samples … after_ms=`).
+- **Video stayed blocky for a long time after congestion (#371).** With `--adaptive-bitrate`, the climb back after a congestion episode slows down near the bitrate where the trouble began, so it doesn't run straight back into it. That slow zone had no upper end, so after an episode that began at a low bitrate the whole climb to the ceiling crawled: a 33-hour LAN session spent 69% of its time near the 0.5 Mbit/s floor, with a median of 45 minutes to climb back. The slow zone is now limited to 80–125% of the trouble point.
+- **Dependency update: `p521` 0.14.1 (with `ecdsa` 0.17.1 and `elliptic-curve` 0.14.3) for RUSTSEC-2026-0662.** The advisory covers P-521 ECDSA signing of a prehash of 66 bytes or more, which can leak the private key. macrdp gets `p521` only through `picky` (IronRDP's NLA/CredSSP) and signs nothing with P-521 keys, so it isn't expected to be affected; updated anyway.
+- **Docs:** the TODO list is current again, and the docs name the server's new provisioning profile.
+- Signed with the new Developer ID certificate (valid to January 2028); nothing changes for users.
+
+**Verified before release**
+
+- fmt, clippy (stable and nightly) and all tests, run locally on macOS; CI green on Linux and in the macOS integration test. For #371, GitHub had no macOS runner free for the macOS unit tests (cancelled after waiting), so those ran locally only.
+- Audio: the stale stream captured live on a Mac mini with mstsc (all-zero samples for minutes while Firefox played); with the fix, four restart-and-connect rounds all had sound within half a second. The rebuild itself hasn't been seen firing live yet, since the stale stream didn't recur in those rounds.
+- Bitrate: unit tests and a replay of the logged session's pattern; not yet watched live.
+
+**Known issues**
+
+- On a LAN, the adaptive bitrate can still cut when mstsc is slow to decode (the delay rises without any packet loss); it now recovers within seconds instead of minutes.
+
 ## v0.17.0 — a local relay socket
 
 A feature release. A tunnel or reverse proxy running on the Mac can now hand connections to macrdp together with each client's real address, so the login lockout and the audit log count the actual client instead of the Mac itself.

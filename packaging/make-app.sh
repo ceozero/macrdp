@@ -115,6 +115,7 @@ mkdir -p "$STAGE/Contents/MacOS" "$STAGE/Contents/Resources"
 
 sed -e "s/__VERSION__/$VERSION/g" -e "s#__BUNDLE_ID__#$BUNDLE_ID#g" \
     "$PKG_DIR/Info.plist" > "$STAGE/Contents/Info.plist"
+cp -R "$PKG_DIR/localizations/server/"*.lproj "$STAGE/Contents/Resources/"
 cp "$BIN" "$STAGE/Contents/MacOS/macrdp"
 chmod +x "$STAGE/Contents/MacOS/macrdp"
 # No wrapper script: the LaunchAgent runs this signed binary directly with
@@ -128,10 +129,7 @@ chmod +x "$STAGE/Contents/MacOS/macrdp"
 ICON_SRC=""
 for c in "$PKG_DIR/macrdp.png" "$PKG_DIR/icon.png"; do [ -f "$c" ] && { ICON_SRC="$c"; break; }; done
 if [ -n "$ICON_SRC" ]; then
-    "$PKG_DIR/make-icns.sh" "$ICON_SRC" "$STAGE/Contents/Resources/AppIcon.icns"
-    /usr/libexec/PlistBuddy -c 'Add :CFBundleIconFile string AppIcon' "$STAGE/Contents/Info.plist" \
-        2>/dev/null || /usr/libexec/PlistBuddy -c 'Set :CFBundleIconFile AppIcon' "$STAGE/Contents/Info.plist"
-    echo "==> app icon: $(basename "$ICON_SRC")"
+    "$PKG_DIR/make-bundle-icon.sh" "$STAGE" "$ICON_SRC"
 fi
 
 # Signing timestamp flag: ad-hoc ("-") can't use a secure timestamp, and the
@@ -276,7 +274,27 @@ fi
 [ -x "$TRAY_BIN" ] || { echo "missing macrdptray binary at $TRAY_BIN (unset SKIP_BUILD?)" >&2; exit 1; }
 cp "$TRAY_BIN" "$STAGE/Contents/MacOS/macrdptray"
 chmod +x "$STAGE/Contents/MacOS/macrdptray"
-echo "==> embedded macrdptray (menu-bar GUI)"
+# Merge macrdptray's .lproj Localizable.strings into the bundle's Resources
+# alongside the server's Localizable.strings + InfoPlist.strings (unified app
+# shares Contents/Resources/<lang>.lproj for both executables).
+for lproj in "$REPO_ROOT/gui/Sources/macrdptray/Localizations/"*.lproj; do
+    [ -d "$lproj" ] || continue
+    lang="$(basename "$lproj")"
+    dest="$STAGE/Contents/Resources/$lang"
+    mkdir -p "$dest"
+    if [ -f "$dest/Localizable.strings" ] && [ -f "$lproj/Localizable.strings" ]; then
+        {
+            cat "$dest/Localizable.strings"
+            printf '\n'
+            cat "$lproj/Localizable.strings"
+        } > "$dest/Localizable.strings.merged"
+        mv "$dest/Localizable.strings.merged" "$dest/Localizable.strings"
+    elif [ -f "$lproj/Localizable.strings" ]; then
+        cp "$lproj/Localizable.strings" "$dest/Localizable.strings"
+    fi
+    /usr/bin/plutil -lint "$dest/Localizable.strings" >/dev/null
+done
+echo "==> embedded macrdptray (menu-bar GUI) + merged localizations"
 
 # 2g. Embed the one-click updater script if present so installed users can
 #     update directly without keeping the DMG around.

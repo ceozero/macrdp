@@ -11,6 +11,7 @@
 mod aac;
 mod audin;
 mod audio;
+mod audio_stale;
 mod auth;
 mod auth_guard;
 mod auth_status;
@@ -44,6 +45,8 @@ mod main_display;
 mod monitor_layout;
 mod multi_monitor;
 mod multitransport;
+#[cfg(any(target_os = "macos", test))]
+mod permissions;
 mod proxy_v2;
 mod rdpdr;
 mod reaper;
@@ -55,6 +58,8 @@ mod runloop_thread;
 mod shield;
 mod stats;
 mod switcher_hud;
+#[cfg(any(target_os = "macos", test))]
+mod ui_language;
 mod usb_redirect;
 mod version;
 mod videotoolbox;
@@ -105,7 +110,7 @@ use x509_cert::Certificate;
 use zeroize::Zeroizing;
 
 use crate::capture::{primary_display_size, CaptureDisplay};
-use crate::input::{ensure_accessibility_access, MacInputHandler};
+use crate::input::MacInputHandler;
 
 const FALLBACK_WIDTH: u16 = 1280;
 const FALLBACK_HEIGHT: u16 = 720;
@@ -182,24 +187,6 @@ fn primary_backing_size() -> Option<(u16, u16)> {
 #[cfg(not(target_os = "macos"))]
 fn primary_screen_geometry() -> ((f64, f64), (f64, f64)) {
     ((0.0, 0.0), (0.0, 0.0))
-}
-
-#[cfg(target_os = "macos")]
-fn ensure_screen_recording_access() {
-    use core_graphics::access::ScreenCaptureAccess;
-    let tcc = ScreenCaptureAccess;
-    if tcc.preflight() {
-        info!("Screen Recording permission already granted");
-        return;
-    }
-    warn!(
-        "Screen Recording permission NOT granted. macrdp will appear in \
-         System Settings → Privacy & Security → Screen Recording. Enable it, \
-         then RESTART macrdp (TCC grants only take effect on next launch)."
-    );
-    // request() registers the binary with TCC and opens the prompt; the
-    // returned bool reflects current state, which is still false on first run.
-    let _ = tcc.request();
 }
 
 #[derive(Parser, Debug)]
@@ -926,8 +913,9 @@ struct Args {
     /// Show a visual app-switcher overlay (icon row) on the remote during Cmd+Tab
     /// / Option+Tab, like macOS's native switcher. Off by default. macrdp spawns a
     /// small helper process that draws a real on-screen panel; ScreenCaptureKit
-    /// captures it, so the client sees it. The switch behaves identically with or
-    /// without this — it only adds the HUD. macOS-only.
+    /// captures it, so the client sees it. With it, a Tab press only moves the
+    /// highlight and the app switches once, on release (like native Cmd+Tab);
+    /// without it, every press switches to the app it lands on. macOS-only.
     #[arg(long = "app-switcher-hud")]
     app_switcher_hud: bool,
 
@@ -1939,12 +1927,15 @@ fn alert_auto_unlock_gave_up() {
         .arg("/System/Library/Sounds/Basso.aiff")
         .status();
     let _ = std::process::Command::new("/usr/bin/osascript")
+        // Keep localized text out of the AppleScript source.
         .args([
             "-e",
-            "display notification \"auto-unlock stopped after repeated failures — the \
-             screen may need to be unlocked manually\" with title \"macrdp\" sound name \
-             \"Basso\"",
+            r#"on run argv
+display notification (item 1 of argv) with title "macrdp" sound name "Basso"
+end run"#,
+            "--",
         ])
+        .arg(ui_language::unlock_alert())
         .status();
 }
 #[cfg(not(target_os = "macos"))]
@@ -2359,6 +2350,7 @@ fn spawn_primary_overlay_watcher<T: Send + 'static>(
         const REACTIVATION_POLL: Duration = Duration::from_millis(75);
         let mut was_zero = true;
         let mut installed_at: Option<Instant> = None;
+        let mut overlay_work = None;
         loop {
             tracker.notify.notified().await;
             let count = tracker.count.load(Ordering::SeqCst);
@@ -2366,6 +2358,7 @@ fn spawn_primary_overlay_watcher<T: Send + 'static>(
             info!(label, was_zero, now_zero, count, "overlay watcher woke");
             match (was_zero, now_zero) {
                 (true, false) => {
+                    let lease = Arc::new(tracker.overlay_work.clone().read_owned().await);
                     tokio::time::sleep(CONNECT_DEBOUNCE).await;
                     if tracker.count.load(Ordering::SeqCst) == 0 {
                         info!(
@@ -2376,11 +2369,15 @@ fn spawn_primary_overlay_watcher<T: Send + 'static>(
                         // installed (--main-display-while-connected arranges
                         // the displays as the capture starts).
                         if let Some(cleanup) = on_flap {
-                            tokio::task::spawn_blocking(cleanup);
+                            tokio::task::spawn_blocking(move || {
+                                let _lease = lease;
+                                cleanup();
+                            });
                         }
                         was_zero = true;
                         continue;
                     }
+                    overlay_work = Some(lease);
                     match install_overlay(label, install, virtual_display::current_id(vd_id)).await
                     {
                         Ok(ovr) => {
@@ -2395,7 +2392,9 @@ fn spawn_primary_overlay_watcher<T: Send + 'static>(
                             // already settled, so the vd's live bounds are correct.
                             if restore_windows {
                                 let vd_id = virtual_display::current_id(vd_id);
+                                let task_work = overlay_work.clone();
                                 std::thread::spawn(move || {
+                                    let _lease = task_work;
                                     let moved = restore_gather_windows(vd_id);
                                     if moved > 0 {
                                         info!(
@@ -2417,7 +2416,9 @@ fn spawn_primary_overlay_watcher<T: Send + 'static>(
                             // inside attempt_auto_unlock.
                             if auto_unlock {
                                 let password = Arc::clone(&password);
+                                let task_work = overlay_work.clone();
                                 std::thread::spawn(move || {
+                                    let _lease = task_work;
                                     use std::sync::atomic::Ordering as AtomicOrdering;
                                     match attempt_auto_unlock(password.as_str()) {
                                         AutoUnlockOutcome::NotLocked
@@ -2561,7 +2562,9 @@ fn spawn_primary_overlay_watcher<T: Send + 'static>(
                         // the vd off (0,0); the gather reads each display's live
                         // bounds. Off-thread so the watcher loop isn't blocked.
                         if restore_windows {
+                            let task_work = overlay_work.clone();
                             std::thread::spawn(move || {
+                                let _lease = task_work;
                                 let moved = restore_gather_windows(physical_main_id);
                                 if moved > 0 {
                                     info!(
@@ -2595,7 +2598,9 @@ fn spawn_primary_overlay_watcher<T: Send + 'static>(
                             // lock (it arms its own, timed from ITS edge).
                             let generation = LOCK_GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
                             let disconnect_ms = activity.now_ms();
+                            let lock_work = overlay_work.clone();
                             std::thread::spawn(move || {
+                                let _lease = lock_work;
                                 let delay = Duration::from_millis(lock_on_disconnect_delay_ms());
                                 std::thread::sleep(delay);
                                 // A client reconnecting late in the buffer only
@@ -2691,6 +2696,9 @@ fn spawn_primary_overlay_watcher<T: Send + 'static>(
                 }
                 _ => {}
             }
+            if now_zero {
+                drop(overlay_work.take());
+            }
             was_zero = now_zero;
         }
     });
@@ -2739,8 +2747,7 @@ fn boost_thread_qos() {
 }
 
 fn main() -> Result<()> {
-    // One-shot helper mode for the virtual display (see
-    // `virtual_display::SELECT_MODE_ARG`); never reaches the server.
+    // One-shot helpers exit before config, credentials, runtime or server setup.
     #[cfg(target_os = "macos")]
     {
         let mut argv = std::env::args().skip(1);
@@ -2749,6 +2756,7 @@ fn main() -> Result<()> {
                 let spec = argv.next().unwrap_or_default();
                 std::process::exit(virtual_display::run_select_mode_helper(&spec));
             }
+            Some(permissions::PROBE_ARG) => std::process::exit(permissions::run_probe()),
             // --multi-monitor's display arrangement (see
             // `virtual_display::arrange_displays`).
             Some(virtual_display::ARRANGE_ARG) => {
@@ -3528,9 +3536,9 @@ async fn async_main() -> Result<()> {
     let cleanup_detach = detached_primary.clone();
     let cleanup_capture = captured_primary.clone();
     let cleanup_shield = shielded_primary.clone();
-    tokio::spawn(async move {
-        shutdown_signal().await;
-        info!("shutdown signal received — exiting");
+    // Signal and idle permission restarts can race. Run the same cleanup
+    // exactly once, before process::exit bypasses the display guards' Drop.
+    let cleanup = move || {
         if let Some(ovr) = cleanup_detach.lock().expect("detach mutex poisoned").take() {
             drop(ovr); // re-enables the built-in display
         }
@@ -3562,6 +3570,14 @@ async fn async_main() -> Result<()> {
         // here, or a signal stop strands them pointing at the dead server.
         rdpdr::shutdown_cleanup();
         std::process::exit(0);
+    };
+    let once = std::sync::Once::new();
+    let shutdown = Arc::new(move || once.call_once(&cleanup));
+    let on_signal = shutdown.clone();
+    tokio::spawn(async move {
+        shutdown_signal().await;
+        info!("shutdown signal received — exiting");
+        on_signal();
     });
 
     // Credentials first (#266): read and check the password BEFORE any setup
@@ -3674,22 +3690,19 @@ async fn async_main() -> Result<()> {
         }
     }
 
+    let session_tracker = capture::SessionTracker::default();
+    #[cfg(target_os = "macos")]
+    let permission_activity = permissions::ActivityHook::default();
     #[cfg(target_os = "macos")]
     {
         if !args.allow_sleep {
             prevent_sleep();
         }
-        ensure_screen_recording_access();
-        if !ensure_accessibility_access() {
-            warn!(
-                "Accessibility permission NOT granted. macrdp will appear in \
-                 System Settings → Privacy & Security → Accessibility. Enable \
-                 it, then RESTART macrdp. Without it, keyboard/mouse input \
-                 from RDP clients is silently dropped."
-            );
-        } else {
-            info!("Accessibility permission already granted");
-        }
+        permissions::start(
+            session_tracker.clone(),
+            permission_activity.clone(),
+            shutdown,
+        );
     }
     #[cfg(not(target_os = "macos"))]
     tracing::warn!("Built for a non-macOS target — capture is a static-rectangle stub.");
@@ -3815,7 +3828,6 @@ async fn async_main() -> Result<()> {
     // flags subsume --make-primary (each puts the virtual display
     // at (0,0)), so if both are set, only the lazy path runs.
 
-    let session_tracker = capture::SessionTracker::default();
     let headless = args.detach_primary || args.capture_primary || args.shield_primary;
     // (--lock-on-disconnect) Connection activity the pending lock consults so
     // it doesn't fire under a reconnect's handshake. None when the flag is off.
@@ -4452,6 +4464,8 @@ async fn async_main() -> Result<()> {
     hooks.extend(auth_guard::AuthGuardHandler::from_env(
         args.bind.ip().is_loopback(),
     ));
+    #[cfg(target_os = "macos")]
+    hooks.push(Box::new(permission_activity));
     hooks.push(Box::new(conn_hooks::FingerprintLogHook));
     // --relay-socket: refused relayed logons are capped across all addresses.
     let relay_limit = relay_limit::RelayLimit::from_env();

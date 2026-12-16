@@ -112,13 +112,11 @@ extension AppController {
         let alert = NSAlert()
         switch result {
         case .success("needs-approval"):
-            alert.messageText = "请批准“macrdp 摄像头”扩展"
+            alert.messageText = L("Approve “macrdp Camera”")
             alert.informativeText =
-                "macOS 已拦截摄像头系统扩展并等待你的批准。请打开“系统设置 → 隐私与安全性”，"
-                + "向下滚动找到关于来自开发者身份的系统软件提示，点击“允许”，"
-                + "然后重新连接启用摄像头重定向的客户端。"
-            alert.addButton(withTitle: "打开隐私与安全性")
-            alert.addButton(withTitle: "稍后")
+                L("macOS needs your approval for the camera extension. In System Settings → Privacy & Security, find the system software message for your developer and click Allow. Reconnect the client with webcam redirection enabled.")
+            alert.addButton(withTitle: L("Open Privacy & Security"))
+            alert.addButton(withTitle: L("Later"))
             if alert.runModal() == .alertFirstButtonReturn {
                 if let url = URL(
                     string: "x-apple.systempreferences:com.apple.preference.security?Privacy")
@@ -127,20 +125,22 @@ extension AppController {
                 }
             }
         case .success("reboot-required"):
-            alert.messageText = "需要重启以完成安装"
+            alert.messageText = L("Restart to finish")
             alert.informativeText =
-                "重启 Mac 后，macrdp 摄像头扩展将完成安装。"
+                L("The macrdp Camera extension will finish installing after you restart the Mac.")
+            alert.addButton(withTitle: L("OK"))
             alert.runModal()
         case .success:
-            alert.messageText = "已启用 macrdp 摄像头"
+            alert.messageText = L("macrdp Camera enabled")
             alert.informativeText =
-                "现在可在 Photo Booth / Zoom / FaceTime 中选择“macrdp Camera”。"
-                + "在客户端重定向摄像头之前，它会显示测试画面。"
+                L("“macrdp Camera” is now available in Photo Booth, Zoom and FaceTime. It shows a test pattern until a client redirects a webcam.")
+            alert.addButton(withTitle: L("OK"))
             alert.runModal()
         case .failure(let error):
             alert.alertStyle = .warning
-            alert.messageText = "无法启用 macrdp 摄像头"
+            alert.messageText = L("Couldn’t enable macrdp Camera")
             alert.informativeText = error.localizedDescription
+            alert.addButton(withTitle: L("OK"))
             alert.runModal()
         }
     }

@@ -242,15 +242,17 @@ final class SettingsModel: ObservableObject {
     // MARK: - Cursor pointer scale (CURSOR_SCALE)
 
     /// Presets shown in the cursor-scale Picker.
-    static let cursorScalePresets: [(String, String)] = [
-        ("1.0", "1.0×（原生大小）"),
-        ("1.25", "1.25×"),
-        ("1.5", "1.5×"),
-        ("1.75", "1.75×"),
-        ("2.0", "2.0×"),
-        ("2.5", "2.5×"),
-        ("3.0", "3.0×"),
-    ]
+    static var cursorScalePresets: [(String, String)] {
+        [
+            ("1.0", L("1.0× (native size)")),
+            ("1.25", "1.25×"),
+            ("1.5", "1.5×"),
+            ("1.75", "1.75×"),
+            ("2.0", "2.0×"),
+            ("2.5", "2.5×"),
+            ("3.0", "3.0×"),
+        ]
+    }
 
     /// Effective cursor scale: CURSOR_SCALE if set, else `--cursor-scale N` in
     /// EXTRA_FLAGS, else "1.0". Normalizes whole numbers like "1"/"2" to "1.0"/"2.0".
@@ -326,7 +328,7 @@ final class SettingsModel: ObservableObject {
     /// user never types it.
     func addExcludeApp() {
         let panel = NSOpenPanel()
-        panel.title = "选择保持 Ctrl 不重映射的应用"
+        panel.title = L("Choose an app to keep Ctrl unmapped in")
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false

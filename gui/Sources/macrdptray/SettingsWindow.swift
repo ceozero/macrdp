@@ -18,7 +18,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 580),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false)
-        window.title = "macrdp 设置"
+        window.title = L("macrdp Settings")
         window.contentViewController = NSHostingController(rootView: SettingsView(model: model))
         window.isReleasedWhenClosed = false
         window.center()
@@ -30,6 +30,7 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     func show() {
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -38,16 +39,20 @@ final class SettingsWindowController: NSWindowController, NSWindowDelegate {
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard model.isDirty else { return true }
         let a = NSAlert()
-        a.messageText = "放弃未保存的更改？"
-        a.informativeText = "部分设置尚未应用，确定要关闭窗口并放弃这些更改吗？"
-        a.addButton(withTitle: "放弃")
-        a.addButton(withTitle: "取消")
+        a.messageText = L("Discard unsaved changes?")
+        a.informativeText = L("Some settings haven't been applied yet. Close and discard them?")
+        a.addButton(withTitle: L("Discard"))
+        a.addButton(withTitle: L("Cancel"))
         return a.runModal() == .alertFirstButtonReturn
     }
 
     func windowWillClose(_ notification: Notification) {
-        NSApp.setActivationPolicy(.accessory)
+        if model.controller.setupWindowController == nil && model.controller.aboutWindowController == nil {
+            NSApp.setActivationPolicy(.accessory)
+        }
+        let app = model.controller
         onClose()
+        if !app.showsPermissions { app.setupModel.dismissed() }
     }
 }
 
@@ -65,7 +70,7 @@ extension AppController {
     }
 
     /// Open the Settings window (if needed) and navigate it to a section — the
-    /// action behind the main-menu "Section" items.
+    /// action behind the main-menu L("Section") items.
     @objc func selectSection(_ sender: NSMenuItem) {
         guard let raw = sender.representedObject as? String,
               let s = SettingsSection(rawValue: raw) else { return }
@@ -82,30 +87,32 @@ extension AppController {
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(withTitle: "关于 macrdp", action: #selector(showAbout), keyEquivalent: "")
+        appMenu.addItem(withTitle: L("About macrdp"), action: #selector(showAbout), keyEquivalent: "")
+        appMenu.addItem(withTitle: SetupText.guide, action: #selector(showSetupGuide), keyEquivalent: "").target = self
+        appMenu.addItem(languageMenuItem())
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 macrdp", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: L("Hide macrdp"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 macrdp 菜单栏", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: L("Quit macrdp Controller"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
 
         let editItem = NSMenuItem()
         main.addItem(editItem)
-        let editMenu = NSMenu(title: "编辑")
-        editMenu.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
-        editMenu.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "Z")
+        let editMenu = NSMenu(title: L("Edit"))
+        editMenu.addItem(withTitle: L("Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        editMenu.addItem(withTitle: L("Redo"), action: Selector(("redo:")), keyEquivalent: "Z")
         editMenu.addItem(.separator())
-        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editMenu.addItem(withTitle: L("Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: L("Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: L("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: L("Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = editMenu
 
         // Section menu — the same categories as the sidebar, navigable from the
         // menu bar (⌘1…⌘5). Each item drives SettingsModel.section.
         let sectionItem = NSMenuItem()
         main.addItem(sectionItem)
-        let sectionMenu = NSMenu(title: "分类")
+        let sectionMenu = NSMenu(title: L("Section"))
         for (i, s) in SettingsSection.allCases.enumerated() {
             let mi = NSMenuItem(
                 title: s.title, action: #selector(selectSection(_:)),
@@ -118,9 +125,9 @@ extension AppController {
 
         let windowItem = NSMenuItem()
         main.addItem(windowItem)
-        let windowMenu = NSMenu(title: "窗口")
-        windowMenu.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        let windowMenu = NSMenu(title: L("Window"))
+        windowMenu.addItem(withTitle: L("Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: L("Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowItem.submenu = windowMenu
 
         NSApp.mainMenu = main
@@ -129,18 +136,18 @@ extension AppController {
 
 // MARK: - Sections
 
-/// The settings categories — shown all-at-once in the sidebar AND as a "Section"
+/// The settings categories — shown all-at-once in the sidebar AND as a L("Section")
 /// menu in the main menu bar (each drives `SettingsModel.section`).
 enum SettingsSection: String, CaseIterable, Identifiable {
     case status, connection, display, media, advanced
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .status: return "状态"
-        case .connection: return "连接"
-        case .display: return "显示"
-        case .media: return "媒体"
-        case .advanced: return "高级"
+        case .status: return L("Status")
+        case .connection: return L("Connection")
+        case .display: return L("Display")
+        case .media: return L("Media")
+        case .advanced: return L("Advanced")
         }
     }
     var icon: String {
@@ -157,6 +164,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 // MARK: - Root view
 
 struct SettingsView: View {
+    @ObservedObject var language = AppLanguage.shared
     @ObservedObject var model: SettingsModel
     /// Window content height; `--render-screenshots` raises it so a long
     /// section is drawn in full.
@@ -166,12 +174,18 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 // All categories visible at once (System-Settings-style sidebar).
-                List(SettingsSection.allCases, selection: Binding(
-                    get: { model.section },
-                    set: { if let s = $0 { model.section = s } })) { section in
-                    Label(section.title, systemImage: section.icon).tag(section)
+                VStack(spacing: 0) {
+                    List(SettingsSection.allCases, selection: Binding(
+                        get: { model.section },
+                        set: { if let s = $0 { model.section = s } })) { section in
+                        Label(section.title, systemImage: section.icon).tag(section)
+                    }
+                    .listStyle(.sidebar)
+                    Divider()
+                    LanguagePicker()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16).padding(.vertical, 12)
                 }
-                .listStyle(.sidebar)
                 .frame(width: 176)
 
                 Divider()
@@ -184,15 +198,19 @@ struct SettingsView: View {
             HStack {
                 status
                 Spacer()
-                Button("还原") { model.revert() }
+                Button(L("Revert")) { model.revert() }
                     .disabled(!model.isDirty)
-                Button("应用") { model.apply() }
+                Button(L("Apply")) { model.apply() }
                     .keyboardShortcut("s", modifiers: .command)
                     .disabled(!model.isDirty)
             }
             .padding(12)
         }
         .frame(width: 660, height: height)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .environment(\.locale, Locale(identifier: language.effective.rawValue))
+        // Re-evaluate localized child views while keeping the same draft and section.
+        .id(language.choice)
     }
 
     @ViewBuilder private var detail: some View {
@@ -220,15 +238,15 @@ struct SettingsView: View {
 
     @ViewBuilder private var status: some View {
         if model.isDirty {
-            Label("有未保存的更改 — 点击“应用”以重启服务使其生效",
+            Label(L("Unsaved changes — Apply to restart the server with them"),
                   systemImage: "pencil.circle")
                 .font(.callout).foregroundColor(.secondary)
         } else if model.lastAppliedAt != nil {
-            Label(model.serverRunning ? "已应用 — 服务已重启" : "已应用（服务未运行）",
+            Label(model.serverRunning ? L("Applied — server restarted") : L("Applied (server not running)"),
                   systemImage: "checkmark.circle.fill")
                 .font(.callout).foregroundColor(.secondary)
         } else {
-            Text(model.serverRunning ? "服务运行中" : "服务已停止")
+            Text(model.serverRunning ? L("Server running") : L("Server stopped"))
                 .font(.callout).foregroundColor(.secondary)
         }
     }
@@ -240,48 +258,44 @@ private struct ConnectionTab: View {
     @ObservedObject var model: SettingsModel
     var body: some View {
         Form {
-            Section("网络") {
-                Toggle("允许来自网络的连接", isOn: Binding(
+            Section(L("Network")) {
+                Toggle(L("Allow connections from the network"), isOn: Binding(
                     get: { model.allowNetwork },
                     set: { on in
                         if on {
                             let a = NSAlert()
-                            a.messageText = "允许来自网络的连接？"
-                            a.informativeText = "macrdp 将监听所有网络接口（0.0.0.0），局域网中的其他设备将可以连接。"
-                                + "访问仍需要 TLS 加密和你的 macOS 账户密码 — 请仅在受信任的网络中开启。"
-                            a.addButton(withTitle: "允许")
-                            a.addButton(withTitle: "取消")
+                            a.messageText = L("Allow connections from the network?")
+                            a.informativeText = L("macrdp will listen on all interfaces (0.0.0.0), so other devices on your network can connect. Access still requires TLS and your macOS account password — enable only on a network you trust.")
+                            a.addButton(withTitle: L("Allow"))
+                            a.addButton(withTitle: L("Cancel"))
                             NSApp.activate(ignoringOtherApps: true)
                             guard a.runModal() == .alertFirstButtonReturn else { return }
                         }
                         model.setAllowNetwork(on)
                     }))
                 HStack {
-                    Text("监听地址")
+                    Text(L("Listening on"))
                     Spacer()
                     Text(model.bindDisplay).foregroundColor(.secondary)
                 }
-                Text("关闭 = 仅监听本机回环（127.0.0.1），仅本机可访问。")
+                Text(L("Off = loopback only (127.0.0.1), reachable from this Mac only."))
                     .font(.caption).foregroundColor(.secondary)
-                Toggle("向客户端报告连接质量",
+                Toggle(L("Report connection quality to the client"),
                        isOn: model.boolBinding("NETWORK_AUTODETECT", default: true))
-                Text("测量往返延迟（RTT）和带宽（登录时短暂测速，随后定时发送轻量探测包），"
-                    + "并报告给支持显示连接质量的客户端（如 mstsc 和 Windows App）。"
-                    + "关闭后它们可能会在高速网络下误报“你的网络可能较慢”。")
+                Text(L("Measures round-trip time and bandwidth (a short burst at login, then small probes) and reports them to clients that show connection quality, such as mstsc and Windows App. Without it they can warn “Your network might be slow” on a fast network."))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Section("账户") {
+            Section(L("Account")) {
                 Button(model.controller.hasKeychainPassword()
-                    ? "更改账户密码…" : "设置账户密码…") {
+                    ? L("Change Account Password…") : L("Set Account Password…")) {
                     model.controller.setPassword()
                 }
-                Text("密码存储在你的登录钥匙串中；RDP 客户端通过你的 Mac 账户进行身份验证。")
+                Text(L("Your password is stored in the login Keychain. RDP clients sign in with your Mac account."))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Section("快速配置") {
-                Button("套用远程桌面推荐预设") { model.applyRemoteDesktopPreset() }
-                Text("在草稿中预设：无头虚拟显示器 + 断开物理屏幕 + H.264 + 应用切换 HUD。"
-                    + "请到“显示”和“媒体”分类中确认后点击“应用”。")
+            Section(L("Quick setup")) {
+                Button(L("Set Up Remote Desktop preset")) { model.applyRemoteDesktopPreset() }
+                Text(L("Enable a headless virtual display, detach the physical screen and turn on H.264 and the app switcher. Review Display and Media, then click Apply."))
                     .font(.caption).foregroundColor(.secondary)
             }
         }
@@ -294,34 +308,32 @@ private struct VideoTab: View {
     var body: some View {
         // Sections only: the Media or Advanced pane supplies the Form.
         Group {
-            Section("视频") {
-                Toggle("H.264 视频编码（EGFX / AVC420）", isOn: model.boolBinding("ENABLE_H264", default: true))
-                Text("以 H.264 视频流传输画面 — 相比传统位图大幅节省带宽，推荐开启。"
-                    + "不支持 H.264 解码的客户端会自动回退。")
+            Section {
+                Toggle(L("H.264 video (EGFX / AVC420)"), isOn: model.boolBinding("ENABLE_H264", default: true))
+                Text(L("Streams the screen as H.264 — far less bandwidth than legacy bitmaps. Recommended. Clients without an H.264 decoder fall back automatically."))
                     .font(.caption).foregroundColor(.secondary)
-                Toggle("NV12 直接采集（低 CPU 占用，实验性）", isOn: model.boolBinding("CAPTURE_NV12"))
+                    .fixedSize(horizontal: false, vertical: true)
+                Toggle(L("Direct NV12 capture (lower CPU, experimental)"), isOn: model.boolBinding("CAPTURE_NV12"))
                     .disabled(!model.bool("ENABLE_H264", default: true))
-                Text("由 ScreenCaptureKit 直接输出 NV12 交给 VideoToolbox 硬件编码，大幅降低 CPU 占用"
-                    + "（会自动关闭 ClearCodec 无损文字细化）。仅 H.264 模式下有效。")
+                Text(L("Have ScreenCaptureKit deliver NV12 straight to VideoToolbox, cutting CPU usage significantly (disables ClearCodec lossless text refinement). H.264 only."))
                     .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Section("码率") {
+            Section(L("Bitrate")) {
                 Stepper(value: Binding(
                     get: { Int(model.bitrateMbps) ?? 6 },
                     set: { model.setBitrate(String($0)) }), in: 1...50) {
-                    Text("码率上限：\(model.bitrateMbps) Mbps")
+                    Text(L("Ceiling %@ Mbps", model.bitrateMbps))
                 }
                 .disabled(!model.bool("ENABLE_H264", default: true))
-                Toggle("自适应码率（网络拥塞时自动降码率）", isOn: model.boolBinding("ADAPTIVE_BITRATE"))
+                Toggle(L("Adaptive bitrate (lower under congestion)"), isOn: model.boolBinding("ADAPTIVE_BITRATE"))
                     .disabled(!model.bool("ENABLE_H264", default: true))
-                Text("上限为最大码率。开启自适应后，遇到网络拥塞（窄带宽/丢包）会自动降低码率，"
-                    + "恢复后再逐步回升；链路通畅时维持上限。仅 H.264 有效。")
+                Text(L("The ceiling is the maximum. With Adaptive on, the server drops below it under congestion (thin/lossy link) and climbs back when it clears; on a clean link it stays at the ceiling. H.264 only."))
                     .font(.caption).foregroundColor(.secondary)
             }
             Section {
-                Toggle("HiDPI 采集（视网膜像素）", isOn: model.boolBinding("HIDPI"))
-                Text("以视网膜物理分辨率采集主屏幕 — 画面更清晰，但像素量约增加 4 倍。"
-                    + "适合配合 H.264 与高性能客户端；mstsc 在 HiDPI 下可能略感卡顿。")
+                Toggle(L("HiDPI capture (Retina pixels)"), isOn: model.boolBinding("HIDPI"))
+                Text(L("Captures the primary display at backing (Retina) resolution — crisper, ~4× the pixels. Best with H.264 and a fast client; mstsc can feel laggy at HiDPI."))
                     .font(.caption).foregroundColor(.secondary)
             }
         }
@@ -333,10 +345,9 @@ private struct AudioTab: View {
     var body: some View {
         // Sections only: the Media or Advanced pane supplies the Form.
         Group {
-            Section("音频") {
-                Toggle("AAC 音频压缩", isOn: model.boolBinding("ENABLE_AAC"))
-                Text("将转发的音频压缩为 AAC-LC（带宽比 PCM 节省约 11 倍）。"
-                    + "不支持 AAC 的客户端会自动回退到 PCM。会增加约 40–50 ms 延迟，默认关闭。")
+            Section {
+                Toggle(L("AAC audio"), isOn: model.boolBinding("ENABLE_AAC"))
+                Text(L("Compresses forwarded audio as AAC-LC (~11× less bandwidth than PCM). Clients without AAC fall back to PCM. Adds ~40–50 ms latency, so it's off by default."))
                     .font(.caption).foregroundColor(.secondary)
             }
         }
@@ -347,70 +358,68 @@ private struct DisplayTab: View {
     @ObservedObject var model: SettingsModel
     var body: some View {
         Form {
-            Section("虚拟显示器") {
-                Toggle("无头虚拟显示器", isOn: model.boolBinding("VIRTUAL_DISPLAY"))
-                Text("按下方分辨率创建独立虚拟显示器，而不镜像物理屏幕 — 本地 Mac 屏幕保持空闲可用。")
-                    .font(.caption).foregroundColor(.secondary)
-                Picker("分辨率", selection: Binding(
+            Section(L("Virtual display")) {
+                // Each caption is the toggle's second line: a grouped form
+                // renders it as a wrapping subtitle. As a separate Text row it
+                // was cut to one line here, because the Resolution menu makes
+                // the form lay this section's rows out on a single line.
+                Toggle(isOn: model.boolBinding("VIRTUAL_DISPLAY")) {
+                    Text(L("Headless virtual display"))
+                    Text(L("Serves a headless display at the resolution below instead of mirroring the physical panel — the local Mac screen stays free."))
+                }
+                Picker(L("Resolution"), selection: Binding(
                     get: { model.resolution }, set: { model.setResolution($0) })) {
                     ForEach(AppController.resolutions, id: \.2) { w, h, label in
                         Text(label).tag("\(w)x\(h)")
                     }
                 }
                 .disabled(!model.bool("VIRTUAL_DISPLAY"))
-                Toggle("连接时将窗口移至远程会话",
-                       isOn: model.boolBinding("RESTORE_WINDOWS_ON_DISCONNECT"))
-                    .disabled(!model.bool("VIRTUAL_DISPLAY"))
-                Text("连接时自动将 Mac 上的窗口移动到客户端可见的虚拟显示器（无需按 Ctrl+Alt+G）；"
-                    + "断开连接后自动移回 Mac 物理屏幕。")
-                    .font(.caption).foregroundColor(.secondary)
-                Toggle("连接时将远程显示器设为主显示器",
-                       isOn: model.boolBinding("MAIN_DISPLAY_WHILE_CONNECTED"))
-                    .disabled(!model.bool("VIRTUAL_DISPLAY") || model.primaryMode != "none")
-                Text("程序坞、菜单栏和新打开的窗口都会显示在远程会话中；Mac 物理屏幕保持点亮作为副屏，"
-                    + "最后一个客户端断开后自动恢复为主屏并移回窗口。")
-                    .font(.caption).foregroundColor(.secondary)
-                Toggle("使用客户端的全部显示器（实验性）",
-                       isOn: model.boolBinding("MULTI_MONITOR"))
-                    .disabled(!model.multiMonitorAllowed)
-                Text(model.multiMonitorAllowed
-                    ? "当客户端启用多显示器模式（mstsc“将所有监视器用于远程会话”、Windows App 多显示器）时，"
-                        + "会为每个本地屏幕创建对应的远程虚拟显示器。多屏会话按 1x 运行；开启 HiDPI 虚拟屏时，"
-                        + "单屏 Retina 客户端仍会获得 2x 桌面。"
-                    : "需要先开启“无头虚拟显示器”并选择下方的“保持本地屏幕点亮”。")
-                    .font(.caption).foregroundColor(.secondary)
+                Toggle(isOn: model.boolBinding("RESTORE_WINDOWS_ON_DISCONNECT")) {
+                    Text(L("Move windows to the remote session while connected"))
+                    Text(L("On connect, the Mac's windows move onto the virtual display the client sees (no Ctrl+Alt+G needed); on disconnect, they move back to the Mac's screen."))
+                }
+                .disabled(!model.bool("VIRTUAL_DISPLAY"))
+                Toggle(isOn: model.boolBinding("MAIN_DISPLAY_WHILE_CONNECTED")) {
+                    Text(L("Make the remote display the main one while connected"))
+                    Text(L("The Dock, the menu bar and new windows appear in the remote session; the Mac's own screen stays on as a second display, and is main again, with the windows back on it, when the last client leaves."))
+                }
+                .disabled(!model.bool("VIRTUAL_DISPLAY") || model.primaryMode != "none")
+                Toggle(isOn: model.boolBinding("MULTI_MONITOR")) {
+                    Text(L("Use all of the client's monitors (experimental)"))
+                    Text(model.multiMonitorAllowed
+                        ? L("A client using several monitors (mstsc “Use all my monitors”, Windows App’s multiple displays) gets one remote monitor per local one, each its own virtual display. Multi-monitor sessions run at 1x; with a HiDPI virtual display, one-monitor Retina clients still get a 2x desktop.")
+                        : L("Needs the headless virtual display and “Keep local screen on” below."))
+                }
+                .disabled(!model.multiMonitorAllowed)
             }
-            Section("主屏幕行为（连接期间）") {
-                Picker("物理屏幕", selection: Binding(
+            Section(L("Primary screen (while connected)")) {
+                Picker(L("Physical panel"), selection: Binding(
                     get: { model.primaryMode }, set: { model.setPrimaryMode($0) })) {
-                    Text("保持本地屏幕点亮").tag("none")
-                    Text("断开物理屏 — 将应用移至远程").tag("detach")
-                    Text("黑屏遮挡 — 应用留在 Mac（可锁屏）").tag("shield")
-                    Text("黑屏独占 — 应用留在 Mac（无法锁屏）").tag("capture")
+                    Text(L("Keep local screen on")).tag("none")
+                    Text(L("Detach — move apps to remote")).tag("detach")
+                    Text(L("Blank — keep apps on Mac (lockable)")).tag("shield")
+                    Text(L("Blank — keep apps on Mac (can't lock)")).tag("capture")
                 }
                 .pickerStyle(.radioGroup)
-                Text("选择断开/黑屏会自动开启虚拟显示器。“黑屏独占（无法锁屏）”使用显示独占采集，生效期间 Mac 无法锁屏；"
-                    + "“黑屏遮挡（可锁屏）”用黑色遮罩覆盖物理屏幕，仍可正常锁屏。")
+                Text(L("Detach/Blank auto-enable the virtual display. “Blank (can't lock)” uses capture — while engaged the Mac CANNOT be locked. “Blank (lockable)” shields with a black window and stays lockable."))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Section("离开时自动锁定（实验性）") {
+            Section(L("Lock while away (experimental)")) {
                 let headless = model.primaryMode != "none"
-                Toggle("最后一个客户端断开时锁定 Mac",
+                Toggle(L("Lock the Mac when the last client disconnects"),
                        isOn: model.boolBinding("LOCK_ON_DISCONNECT"))
                     .disabled(!headless)
-                Toggle("客户端重新连接时自动解锁",
+                Toggle(L("Unlock it automatically when a client reconnects"),
                        isOn: model.boolBinding("AUTO_UNLOCK"))
                     .disabled(!headless)
                 if !headless {
-                    Text("需要先启用上方的断开或黑屏模式之一。")
+                    Text(L("Needs one of the Detach/Blank modes above."))
                         .font(.caption).foregroundColor(.secondary)
                 } else if model.bool("LOCK_ON_DISCONNECT") && !model.bool("AUTO_UNLOCK") {
-                    Text("未开启自动解锁时，锁屏后需要到 Mac 面前手动解锁 — 纯远程的无头 Mac 一旦锁屏将无法再连接。")
+                    Text(L("Without automatic unlock you'll need to be at the Mac to unlock it — a remote-only Mac would be unreachable once it locks."))
                         .font(.caption).foregroundColor(.orange)
                 }
-                Text("断开约 25 秒后启动屏幕保护程序；仅当“锁定屏幕”设置中将“屏幕保护程序开始后要求输入密码”"
-                    + "设为“立即”时才是真正锁屏。自动解锁会在锁屏界面自动输入账户密码 — 解锁状态下，"
-                    + "Mac 旁边的任何人都能看到你的桌面。")
+                Text(L("Locking starts the screen saver about 25 s after you leave; it's only a real lock if “Require password after screen saver begins” is set to Immediately (Lock Screen settings). Automatic unlock types your account password into the lock screen — while it's unlocked, anyone at the Mac has your desktop."))
                     .font(.caption).foregroundColor(.secondary)
             }
         }
@@ -423,43 +432,45 @@ private struct InputTab: View {
     var body: some View {
         // Sections only: the Media or Advanced pane supplies the Form.
         Group {
-            Section("键盘") {
-                Picker("键盘布局", selection: model.stringBinding("KEYBOARD_LAYOUT", default: "")) {
+            Section(L("Keyboard")) {
+                Picker(L("Layout"), selection: model.stringBinding("KEYBOARD_LAYOUT", default: "")) {
                     ForEach(AppController.keyboardLayouts, id: \.0) { spec, label in
                         Text(label).tag(spec)
                     }
                 }
-                Text("默认自动从客户端检测。选择一个布局可强制指定；不会改动 Mac 本身的输入源。")
+                Text(L("The client layout is detected automatically. You can override it without changing the Mac’s input source."))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Section("Windows 快捷键") {
-                Toggle("将 Ctrl 重映射为 Cmd（复制/粘贴等）", isOn: model.boolBinding("MAP_CTRL_TO_CMD"))
+            Section(L("Windows shortcuts")) {
+                Toggle(L("Remap Ctrl → Cmd (copy/paste etc.)"), isOn: model.boolBinding("MAP_CTRL_TO_CMD"))
                 if model.bool("MAP_CTRL_TO_CMD") {
                     ExcludeAppsView(model: model)
                 }
             }
-            Section("鼠标") {
-                Toggle("反转滚轮方向", isOn: model.boolBinding("REVERSE_SCROLL"))
-                Text("当 Mac 开启自然滚动且远程滚轮方向相反时可开启此项。")
+            Section(L("Mouse")) {
+                Toggle(L("Reverse scroll direction"), isOn: model.boolBinding("REVERSE_SCROLL"))
+                Text(L("For a Mac with natural scrolling on, if remote scrolling comes out backwards."))
                     .font(.caption).foregroundColor(.secondary)
-                Picker("鼠标指针缩放", selection: Binding(
+                    .fixedSize(horizontal: false, vertical: true)
+                Picker(L("Cursor pointer scale"), selection: Binding(
                     get: { model.cursorScale },
                     set: { model.setCursorScale($0) })) {
                     ForEach(SettingsModel.cursorScalePresets, id: \.0) { tag, label in
                         Text(label).tag(tag)
                     }
                     if !SettingsModel.cursorScalePresets.contains(where: { $0.0 == model.cursorScale }) {
-                        Text("\(model.cursorScale)×（自定义）").tag(model.cursorScale)
+                        Text(L("%@× (custom)", model.cursorScale)).tag(model.cursorScale)
                     }
                 }
-                Text("当客户端在自定义分辨率下放大桌面画面却按 1:1 物理像素绘制指针导致指针过小时，可按客户端屏幕缩放倍率调大（如 1.5× 或 2.0×）。")
+                Text(L("Raise this (e.g. 1.5× or 2.0×) to match your client’s display scale when a client upscales a fixed desktop resolution while drawing the pointer at 1:1 device pixels."))
                     .font(.caption).foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Section("应用切换") {
-                Toggle("Option+Tab 切换应用", isOn: model.boolBinding("ALT_TAB_SWITCH"))
-                Toggle("Option+Q 退出应用", isOn: model.boolBinding("ALT_Q_QUIT"))
-                Toggle("应用切换 HUD 浮层", isOn: model.boolBinding("APP_SWITCHER_HUD"))
-                Toggle("Cmd+Tab 时取消窗口最小化", isOn: model.boolBinding("UNMINIMIZE"))
+            Section(L("App switching")) {
+                Toggle(L("Option+Tab switches apps"), isOn: model.boolBinding("ALT_TAB_SWITCH"))
+                Toggle(L("Option+Q quits apps"), isOn: model.boolBinding("ALT_Q_QUIT"))
+                Toggle(L("App-switcher HUD overlay"), isOn: model.boolBinding("APP_SWITCHER_HUD"))
+                Toggle(L("Un-minimize on Cmd+Tab"), isOn: model.boolBinding("UNMINIMIZE"))
             }
         }
     }
@@ -471,8 +482,7 @@ private struct ExcludeAppsView: View {
         let custom = model.excludeList().filter { bundle in
             !AppController.remapExcludeApps.contains { $0.0 == bundle }
         }
-        Text("在以下应用中保持 Ctrl 不重映射（例如带内置终端的编辑器，以确保 Ctrl+C 仍为 SIGINT 中断）。"
-            + "独立终端应用会自动排除。")
+        Text(L("Keep Ctrl unmapped in these apps (e.g. editors with an embedded terminal, so Ctrl+C stays SIGINT). Standalone terminals are auto-excluded."))
             .font(.caption).foregroundColor(.secondary)
         ForEach(AppController.remapExcludeApps, id: \.0) { bundle, label in
             Toggle(label, isOn: Binding(
@@ -485,9 +495,9 @@ private struct ExcludeAppsView: View {
                 set: { model.toggleExclude(bundle, $0) }))
         }
         HStack {
-            Button("添加应用…") { model.addExcludeApp() }
+            Button(L("Add app…")) { model.addExcludeApp() }
             if !model.excludeList().isEmpty {
-                Button("清空列表") { model.setExcludeList([]) }
+                Button(L("Clear list")) { model.setExcludeList([]) }
             }
         }
     }
@@ -501,67 +511,79 @@ private struct RedirectionTab: View {
     var body: some View {
         // Sections only: the Media or Advanced pane supplies the Form.
         Group {
-            Text("连接的客户端也必须同时勾选启用相应的重定向选项。")
+            Text(L("The connecting client must also opt in to each redirection."))
                 .font(.caption).foregroundColor(.secondary)
-            Section("驱动器") {
-                Toggle("驱动器重定向", isOn: model.boolBinding("ENABLE_DRIVE_REDIRECTION"))
-                Text("将客户端的本地磁盘以可读写卷宗挂载到 Mac 上。")
+            Section(L("Drive")) {
+                Toggle(L("Drive redirection"), isOn: model.boolBinding("ENABLE_DRIVE_REDIRECTION"))
+                Text(L("The client's drive mounts on the Mac as a real volume (read-write)."))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Section("智能卡") {
+            Section(L("Smart card")) {
                 let status: AppController.SmartcardHandlerStatus = {
                     _ = scardRefresh
                     return model.controller.smartcardHandlerStatus()
                 }()
-                Toggle("智能卡重定向", isOn: model.boolBinding("ENABLE_SMARTCARD_REDIRECTION"))
-                Button(status == .updateRequired ? "更新智能卡处理程序…"
-                           : "安装智能卡处理程序…") {
+                Toggle(L("Smart-card redirection"), isOn: model.boolBinding("ENABLE_SMARTCARD_REDIRECTION"))
+                Button(status == .updateRequired ? L("Update smart-card handler…")
+                           : L("Install smart-card handler…")) {
                     model.controller.installSmartcardHandler()
                     scardRefresh += 1
                 }
                 if status == .updateRequired {
-                    Text("处理程序状态：已安装，但版本过旧，无法与当前 macrdp 通信 — 更新后智能卡才能正常工作")
+                    Text(L("The installed handler is too old. Update it to use smart cards."))
                         .font(.caption)
                 } else if status == .installed {
-                    Text("处理程序状态：已安装").font(.caption)
+                    Text(L("Handler installed")).font(.caption)
                 }
-                Text("处理程序只需安装一次（需要管理员权限及一个 USB 触发设备）。")
+                Text(L("The handler must be installed once (needs admin + a USB trigger device)."))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Section("摄像头") {
-                Toggle("摄像头重定向", isOn: model.boolBinding("ENABLE_CAMERA_REDIRECTION"))
-                Button("启用 macrdp 摄像头…") { model.controller.enableCameraRedirection() }
-                Text("将客户端摄像头呈现为“macrdp Camera”，可供 Photo Booth / Zoom / "
-                    + "FaceTime 使用。系统扩展只需启用一次。")
+            Section(L("Camera")) {
+                Toggle(L("Camera redirection"), isOn: model.boolBinding("ENABLE_CAMERA_REDIRECTION"))
+                Button(L("Enable macrdp Camera…")) { model.controller.enableCameraRedirection() }
+                Text(L("Presents the client's webcam as a “macrdp Camera” in Photo Booth / Zoom / FaceTime. The system extension must be enabled once."))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Section("麦克风") {
+            Section(L("Microphone")) {
                 let status: AppController.MicDriverStatus = {
                     _ = micRefresh
                     return model.controller.micDriverStatus()
                 }()
-                Toggle("麦克风重定向", isOn: model.boolBinding("ENABLE_MICROPHONE_REDIRECTION"))
+                Toggle(L("Microphone redirection"), isOn: model.boolBinding("ENABLE_MICROPHONE_REDIRECTION"))
                 HStack {
-                    Button(status == .updateAvailable ? "更新 macrdp 麦克风驱动…"
-                               : "安装 macrdp 麦克风驱动…") {
+                    Button(status == .updateAvailable ? L("Update macrdp Microphone…")
+                               : L("Install macrdp Microphone…")) {
                         model.controller.installMicDriver()
                         micRefresh += 1
                     }
                     .disabled(status == .installed)
                     if status != .notInstalled {
-                        Button("卸载…") {
+                        Button(L("Remove…")) {
                             model.controller.removeMicDriver()
                             micRefresh += 1
                         }
                     }
                 }
-                Text(status == .notInstalled ? "驱动状态：未安装"
-                        : status == .updateAvailable ? "驱动状态：已安装 — 当前 macrdp 内置了更新版本"
-                        : "驱动状态：已安装")
+                Text(status == .notInstalled ? L("Driver not installed")
+                        : status == .updateAvailable ? L("Driver installed. A newer version is available.")
+                        : L("Driver installed"))
                     .font(.caption)
-                Text("将客户端麦克风呈现为“macrdp Microphone”，可供 Zoom / FaceTime / "
-                    + "QuickTime 使用。驱动只需安装一次（需管理员权限，会重启 Core Audio 导致声音短暂中断）。"
-                    + "本机上的其他账户也可收听实时音频流。")
+                if status != .notInstalled {
+                    let sessionOnly: Bool? = {
+                        _ = micRefresh
+                        return model.controller.micSessionOnly()
+                    }()
+                    Toggle(L("Show “macrdp Microphone” only during a session"), isOn: Binding(
+                        get: { sessionOnly ?? false },
+                        set: { model.controller.setMicSessionOnly($0); micRefresh += 1 }))
+                        .disabled(sessionOnly == nil)
+                    Text(sessionOnly == nil
+                         ? L("Update macrdp Microphone to use this.")
+                         : L("Show the device during redirection or recording. This takes effect immediately. Some apps may need to select it again."))
+                        .font(.caption).foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(L("Use the client’s microphone as “macrdp Microphone” in Zoom, FaceTime and QuickTime. Installing the driver requires an administrator. Core Audio restarts, briefly interrupting sound. Other accounts on this Mac can listen to the live stream."))
                     .font(.caption).foregroundColor(.secondary)
             }
         }
@@ -573,34 +595,34 @@ private struct AdvancedTab: View {
     var body: some View {
         // Sections only: the Media or Advanced pane supplies the Form.
         Group {
-            Section("UDP 多传输通道") {
-                Toggle("启用 UDP 多传输（Multitransport）", isOn: model.boolBinding("ENABLE_UDP_MULTITRANSPORT"))
-                Toggle("将视频迁移到 UDP 传输（实验性，仅限稳定链路）", isOn: model.boolBinding("UDP_MIGRATE_EGFX"))
-                    .disabled(!model.bool("ENABLE_UDP_MULTITRANSPORT"))
-                Text("在低延迟、无丢包的网络上，将视频切到可靠 UDP 隧道有助于提升体验。"
-                    + "若发生丢包，画面可能会停顿数秒直到切回 TCP。会自动开启 H.264。高延迟链路不会启用 UDP。")
+            Section(L("UDP multitransport")) {
+                Toggle(L("Offer UDP multitransport"), isOn: model.boolBinding("ENABLE_UDP_MULTITRANSPORT"))
+                // The caption is the toggle's second line so it wraps (a separate
+                // Text row was cut to one line here).
+                Toggle(isOn: model.boolBinding("UDP_MIGRATE_EGFX")) {
+                    Text(L("Move video onto UDP (experimental, clean link only)"))
+                    Text(L("Moving video onto the reliable UDP tunnel helps on a clean, low-latency link. Under packet loss the picture can stall for a few seconds until it moves back to TCP. Auto-enables H.264. High-latency links never get UDP."))
+                }
+                .disabled(!model.bool("ENABLE_UDP_MULTITRANSPORT"))
+            }
+            Section(L("Diagnostics")) {
+                Toggle(L("Live statistics endpoint"), isOn: model.boolBinding("STATS_ENDPOINT"))
+                Text(L("Lets the Status tab show live video bitrate, link RTT and frame-rate. A private socket only your account can read; read-only, no disk writes. Takes effect after Apply."))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Section("诊断") {
-                Toggle("实时统计端点", isOn: model.boolBinding("STATS_ENDPOINT"))
-                Text("允许“状态”页显示实时视频码率、链路 RTT 和帧率。"
-                    + "仅当前用户私有的本地 Unix Socket 只读访问，不写磁盘。点击“应用”后生效。")
+            Section(L("Local relay")) {
+                Toggle(L("Accept connections from a local relay"), isOn: model.boolBinding("RELAY_SOCKET"))
+                Text(L("For a tunnel or reverse proxy running on this Mac: it forwards connections through a private socket and tells macrdp each client's real address, so sign-in limits and the audit log see the actual client. Only your account can use the socket. Takes effect after Apply."))
                     .font(.caption).foregroundColor(.secondary)
             }
-            Section("本地中继") {
-                Toggle("接受来自本地中继的连接", isOn: model.boolBinding("RELAY_SOCKET"))
-                Text("适用于本机运行的隧道或反向代理：通过私有 Unix Socket 转发连接并传递客户端真实地址，"
-                    + "使登录限制和审计日志能够识别实际来源。仅当前账户可访问该 Socket。点击“应用”后生效。")
-                    .font(.caption).foregroundColor(.secondary)
-            }
-            Section("附加启动参数") {
-                TextField("附加参数", text: model.stringBinding("EXTRA_FLAGS"), prompt: Text("例如：--fps 30"))
-                Text("原样传递给服务端，用于设置上方未涵盖的命令行参数。")
+            Section(L("Extra flags")) {
+                TextField(L("Extra flags"), text: model.stringBinding("EXTRA_FLAGS"), prompt: Text(L("e.g. --bitrate 6")))
+                Text(L("Passed verbatim to the server for anything not covered above."))
                     .font(.caption).foregroundColor(.secondary)
             }
             Section {
-                Button("直接编辑 config.env…") { model.controller.editConfig() }
-                Button("打开日志") { model.controller.openLogs() }
+                Button(L("Edit config.env directly…")) { model.controller.editConfig() }
+                Button(L("Open Logs")) { model.controller.openLogs() }
             }
         }
     }
@@ -608,44 +630,44 @@ private struct AdvancedTab: View {
 
 private struct PermissionsTab: View {
     @ObservedObject var model: SettingsModel
-    @State private var screen: Bool?
-    @State private var accessibility: Bool?
 
     var body: some View {
-        // Sections only: the Media or Advanced pane supplies the Form.
-        Group {
-            Section("系统权限") {
-                permRow("屏幕录制", granted: screen) { model.controller.openScreenRecording() }
-                permRow("辅助功能", granted: accessibility) { model.controller.openAccessibility() }
-                Button("刷新状态") { refresh() }
-                Text("macrdp 需要这两项权限（在系统设置中勾选 macrdp.app）。"
-                    + "点击“刷新状态”可实时检测当前授权状态。")
-                    .font(.caption).foregroundColor(.secondary)
+        PermissionSummary(model: model.controller.setupModel)
+    }
+}
+
+private struct PermissionSummary: View {
+    @ObservedObject var model: SetupModel
+
+    var body: some View {
+        Section(L("Permissions")) {
+            row(L("Screen Recording"), .screen)
+            row(L("Accessibility"), .accessibility)
+            HStack {
+                Button(L("Setup Guide…")) { model.controller.showSetupGuide() }
+                Spacer()
+                if model.running && model.needsRestart && model.granted {
+                    Button(L("Restart Server…")) { model.restart() }
+                }
+                Button(L("Refresh status")) { model.request(.check) }
+                    .disabled(!model.canRequest(.check))
             }
+            GuidePreference()
+            Text(hint).font(.caption).foregroundColor(.secondary)
         }
-        .onAppear(perform: refresh)
+        .onAppear { model.request(.check) }
     }
 
-    private func refresh() {
-        let ps = model.controller.permissionStatus()
-        screen = ps.screen
-        accessibility = ps.accessibility
+    private var hint: String {
+        if let hint = model.permissionHint { return hint }
+        return L("The server reports its own permissions. Use the setup guide to add macrdp.app.")
     }
 
-    @ViewBuilder private func permRow(_ name: String, granted: Bool?, open: @escaping () -> Void) -> some View {
+    private func row(_ name: String, _ action: PermissionAction) -> some View {
         HStack {
             Text(name)
             Spacer()
-            switch granted {
-            case .some(true):
-                Label("已授权", systemImage: "checkmark.circle.fill").foregroundColor(.green)
-            case .some(false):
-                Label("未授权", systemImage: "xmark.circle.fill").foregroundColor(.red)
-            case .none:
-                Label("未知 — 请前往系统设置确认", systemImage: "questionmark.circle").foregroundColor(.secondary)
-            }
-            Spacer()
-            Button("打开系统设置…", action: open)
+            PermissionActions(model: model, action: action)
         }
     }
 }
@@ -694,46 +716,46 @@ private struct StatusView: View {
 
     var body: some View {
         Form {
-            Section("服务") {
+            Section(L("Server")) {
                 HStack {
-                    Text("状态")
+                    Text(L("Status"))
                     Spacer()
-                    Text(stats.running ? "运行中（PID \(stats.pid)）" : "已停止")
+                    Text(stats.running ? L("Running (PID %@)", String(stats.pid)) : L("Stopped"))
                         .foregroundColor(.secondary).textSelection(.enabled)
                     if stats.running {
-                        Button("重启") { act { $0.restart() } }
-                        Button("停止") { act { $0.stop() } }
+                        Button(L("Restart")) { act { $0.restart() } }
+                        Button(L("Stop")) { act { $0.stop() } }
                     } else {
-                        Button("启动") { act { $0.start() } }
+                        Button(L("Start")) { act { $0.start() } }
                     }
                 }
                 if stats.running {
-                    row("运行时长", stats.uptime.isEmpty ? "—" : stats.uptime)
-                    row("内存", String(format: "%.0f MB（占总内存 %.1f%%）", stats.rssMB, stats.memPct))
-                    row("CPU", String(format: "%.1f%%", stats.cpu))
+                    row(L("Uptime"), stats.uptime.isEmpty ? "—" : stats.uptime)
+                    row(L("Memory"), L("%@ MB (%@% of RAM)", String(format: "%.0f", stats.rssMB),
+                                         String(format: "%.1f", stats.memPct)))
+                    row(L("CPU"), String(format: "%.1f%%", stats.cpu))
                 }
             }
-            Section("当前连接") {
+            Section(L("Connection")) {
                 if conn.connected {
-                    row("客户端", conn.name ?? "已连接")
-                    if let ip = conn.ip { row("地址", ip) }
-                    if let b = conn.build { row("客户端版本号", b) }
+                    row(L("Client"), conn.name ?? L("connected"))
+                    if let ip = conn.ip { row(L("Address"), ip) }
+                    if let b = conn.build { row(L("Windows build"), b) }
                 } else {
-                    Text(stats.running ? "当前无客户端连接。" : "服务未运行。")
+                    Text(stats.running ? L("No client connected.") : L("Server not running."))
                         .foregroundColor(.secondary)
                 }
             }
             if conn.connected {
-                Section("视频（H.264）") {
+                Section(L("Video (H.264)")) {
                     if let l = live {
-                        row("实时码率", bitrateText(l))
-                        row("帧率", "\(l.fps) fps")
-                        if l.rttMs > 0 { row("链路延迟（RTT）", "\(l.rttMs) ms") }
-                        if l.adaptive { row("排队延迟", "\(l.queueMs) ms") }
-                        row("已发送帧数", "\(l.frames)")
+                        row(L("Bitrate"), bitrateText(l))
+                        row(L("Frame rate"), "\(l.fps) fps")
+                        if l.rttMs > 0 { row(L("Link RTT"), "\(l.rttMs) ms") }
+                        if l.adaptive { row(L("Standing queue"), "\(l.queueMs) ms") }
+                        row(L("Frames sent"), "\(l.frames)")
                     } else {
-                        Text("在“高级”页开启“实时统计端点”（并点击“应用”）后，此处将显示实时码率、"
-                            + "链路 RTT 和帧率（仅 H.264 模式下显示）。")
+                        Text(L("Turn on “Live statistics endpoint” in Advanced (then Apply) to see bitrate, link RTT and frame-rate here. Shown only over H.264."))
                             .font(.caption).foregroundColor(.secondary)
                     }
                 }
@@ -772,7 +794,8 @@ private struct StatusView: View {
     private func bitrateText(_ l: LiveStats) -> String {
         let mbps = Double(l.bitrateBps) / 1_000_000
         if l.adaptive, l.ceilingBps > 0 {
-            return String(format: "%.1f Mbps（上限 %.0f）", mbps, Double(l.ceilingBps) / 1_000_000)
+            return L("%@ Mbps (ceiling %@)", String(format: "%.1f", mbps),
+                     String(format: "%.0f", Double(l.ceilingBps) / 1_000_000))
         }
         return String(format: "%.1f Mbps", mbps)
     }
@@ -786,7 +809,7 @@ private struct StatusView: View {
     }
 }
 
-// MARK: - Stats gathering + About (controller-side, no server change)
+// MARK: - Stats gathering (controller-side, no server change)
 
 /// Pull `client_name=…` / `client_build=…` style values out of a log line.
 private func logCapture(_ line: String, _ pattern: String) -> String? {
@@ -852,30 +875,5 @@ extension AppController {
             bitrateBps: int("bitrate_bps"), ceilingBps: int("ceiling_bps"),
             rttMs: int("rtt_ms"), queueMs: int("queue_delay_ms"),
             fps: int("fps"), frames: int("frames_sent"), adaptive: bool("adaptive"))
-    }
-
-    /// The standard macOS About panel, populated with the app version + a short
-    /// description + the live server status.
-    @objc func showAbout() {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate(ignoringOtherApps: true)
-        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-        let st = agentState()
-        let statusLine: String
-        if let pid = st.pid { statusLine = "服务状态：运行中（PID \(pid)）" }
-        else if st.loaded { statusLine = "服务状态：已安装，已停止" }
-        else { statusLine = "服务状态：未安装" }
-        let body = "macOS 原生 RDP 远程桌面服务端。\n\n"
-            + "RDP 客户端可通过 TLS 加密连接到你的 Mac，获取桌面画面与键盘、鼠标、剪贴板和音频支持 — "
-            + "并可选启用 H.264 视频编码、无头虚拟显示器以及驱动器 / 智能卡 / 摄像头 / USB 重定向。\n\n"
-            + statusLine
-        let opts: [NSApplication.AboutPanelOptionKey: Any] = [
-            .applicationName: "macrdp",
-            .applicationVersion: version,
-            .credits: NSAttributedString(
-                string: body,
-                attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.labelColor]),
-        ]
-        NSApp.orderFrontStandardAboutPanel(options: opts)
     }
 }
